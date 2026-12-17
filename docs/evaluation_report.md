@@ -1,0 +1,367 @@
+# CellGemma MS Reproducibility and Repurposing Evaluation Report
+
+## 1. Phase 1: PBMC Cytokine Benchmarks (GSE327907)
+
+### Run `pilot_v5` Overall Summary
+
+| model | n_evals | mean_pearson_delta | mean_sign_accuracy | mean_topk_directional_precision | mean_topk_jaccard |
+| --- | --- | --- | --- | --- | --- |
+| cellgemma | 54 | +0.2511 | 0.5461 | 0.7778 | 0.0754 |
+| mean_shift | 54 | +0.1740 | 0.5464 | 0.6278 | 0.0193 |
+| ridge_linear | 54 | +0.3055 | 0.6114 | 0.6889 | 0.0362 |
+
+### Run `ms_panel_v6` Overall Summary
+
+| model | n_evals | mean_pearson_delta | mean_sign_accuracy | mean_topk_directional_precision | mean_topk_jaccard |
+| --- | --- | --- | --- | --- | --- |
+| cellgemma | 96 | +0.0842 | 0.5292 | 0.5448 | 0.0321 |
+| mean_shift | 96 | -0.0349 | 0.5277 | 0.3104 | 0.1027 |
+| ridge_linear | 96 | +0.3165 | 0.6407 | 0.6740 | 0.1847 |
+
+### Run-Preserving Cross-Run Coverage
+
+- Total model-run-condition-donor rows loaded: 450
+- Unique `(run_label, cell_type, treatment)` conditions: 25
+- Unique `(run_label, cell_type, treatment, donor)` evaluations: 150
+
+### Per-Cytokine Performance (Per Run, Order-Independent)
+
+| run_label | treatment | n_evals | cellgemma_pearson | mean_shift_pearson | ridge_pearson | delta_pearson_vs_mean_shift | delta_pearson_vs_ridge | cellgemma_topk_dir | mean_shift_topk_dir | ridge_topk_dir |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ms_panel_v6 | IFNa | 24 | 0.1417 | -0.2561 | -0.1209 | +0.3977 | +0.2625 | 0.8750 | 0.1417 | 0.2792 |
+| pilot_v5 | IFNa | 18 | 0.4233 | 0.1965 | 0.1940 | +0.2268 | +0.2294 | 0.9556 | 0.7444 | 0.7111 |
+| pilot_v5 | IL2 | 18 | 0.2613 | 0.2545 | 0.3616 | +0.0068 | -0.1003 | 0.8611 | 0.7778 | 0.7222 |
+| pilot_v5 | TNFa | 18 | 0.0686 | 0.0710 | 0.3610 | -0.0024 | -0.2924 | 0.5167 | 0.3611 | 0.6333 |
+| ms_panel_v6 | IL1B | 24 | 0.1179 | 0.1198 | 0.4788 | -0.0019 | -0.3609 | 0.5833 | 0.4917 | 0.7875 |
+| ms_panel_v6 | IL10 | 24 | 0.0352 | -0.0227 | 0.4195 | +0.0579 | -0.3843 | 0.3333 | 0.2500 | 0.8208 |
+| ms_panel_v6 | TGFb1 | 24 | 0.0421 | 0.0196 | 0.4886 | +0.0225 | -0.4465 | 0.3875 | 0.3583 | 0.8083 |
+
+### Per-Condition Performance (Per Run, Order-Independent)
+
+| run_label | cell_type | treatment | n_evals | cellgemma_pearson | mean_shift_pearson | ridge_pearson | delta_pearson_vs_mean_shift | delta_pearson_vs_ridge | cellgemma_topk_dir | ridge_topk_dir |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ms_panel_v6 | CD4_Tem | IFNa | 6 | 0.1823 | -0.2719 | -0.2168 | +0.4543 | +0.3991 | 0.9000 | 0.0833 |
+| ms_panel_v6 | Treg | IFNa | 6 | 0.1590 | -0.1552 | -0.1237 | +0.3142 | +0.2827 | 0.9000 | 0.1500 |
+| pilot_v5 | CD4_Tn | IFNa | 6 | 0.4656 | 0.2423 | 0.2033 | +0.2233 | +0.2623 | 0.9167 | 0.7333 |
+| pilot_v5 | CD8_Tn | IFNa | 6 | 0.3602 | 0.1337 | 0.1280 | +0.2265 | +0.2322 | 0.9500 | 0.6833 |
+| pilot_v5 | mono | IFNa | 6 | 0.4442 | 0.2137 | 0.2506 | +0.2305 | +0.1936 | 1.0000 | 0.7167 |
+| ms_panel_v6 | B_mem | IFNa | 6 | 0.0555 | -0.2081 | -0.1296 | +0.2637 | +0.1851 | 0.7333 | 0.4167 |
+| ms_panel_v6 | mono | IFNa | 6 | 0.1698 | -0.3890 | -0.0134 | +0.5588 | +0.1831 | 0.9667 | 0.4667 |
+| pilot_v5 | mono | IL2 | 6 | 0.3060 | 0.2552 | 0.2481 | +0.0508 | +0.0580 | 0.8667 | 0.5833 |
+| ms_panel_v6 | mono | IL10 | 6 | -0.0247 | -0.3210 | 0.0751 | +0.2964 | -0.0998 | 0.5000 | 0.5667 |
+| pilot_v5 | CD4_Tn | IL2 | 6 | 0.2552 | 0.3092 | 0.3944 | -0.0540 | -0.1392 | 0.9000 | 0.7500 |
+| ms_panel_v6 | mono | IL1B | 6 | 0.0472 | -0.0835 | 0.2373 | +0.1307 | -0.1901 | 0.6500 | 0.5833 |
+| pilot_v5 | CD8_Tn | IL2 | 6 | 0.2227 | 0.1990 | 0.4423 | +0.0237 | -0.2196 | 0.8167 | 0.8333 |
+| pilot_v5 | mono | TNFa | 6 | -0.0254 | 0.0253 | 0.2474 | -0.0508 | -0.2729 | 0.3333 | 0.4333 |
+| pilot_v5 | CD8_Tn | TNFa | 6 | 0.1478 | 0.1240 | 0.4422 | +0.0238 | -0.2944 | 0.5667 | 0.7833 |
+| ms_panel_v6 | mono | TGFb1 | 6 | -0.0610 | -0.2389 | 0.2455 | +0.1779 | -0.3065 | 0.4667 | 0.5500 |
+| pilot_v5 | CD4_Tn | TNFa | 6 | 0.0835 | 0.0636 | 0.3935 | +0.0199 | -0.3100 | 0.6500 | 0.6833 |
+| ms_panel_v6 | Treg | IL1B | 6 | 0.1826 | 0.2064 | 0.5654 | -0.0238 | -0.3828 | 0.5500 | 0.8333 |
+| ms_panel_v6 | B_mem | IL1B | 6 | 0.1300 | 0.1687 | 0.5206 | -0.0386 | -0.3905 | 0.5833 | 0.8667 |
+| ms_panel_v6 | Treg | IL10 | 6 | 0.1143 | 0.1064 | 0.5449 | +0.0079 | -0.4306 | 0.2833 | 0.9333 |
+| ms_panel_v6 | B_mem | TGFb1 | 6 | 0.0576 | 0.0582 | 0.5107 | -0.0007 | -0.4531 | 0.3667 | 0.8167 |
+| ms_panel_v6 | Treg | TGFb1 | 6 | 0.1232 | 0.1581 | 0.5833 | -0.0349 | -0.4602 | 0.4000 | 0.9167 |
+| ms_panel_v6 | B_mem | IL10 | 6 | 0.0430 | 0.0782 | 0.5032 | -0.0352 | -0.4602 | 0.3500 | 0.9167 |
+| ms_panel_v6 | CD4_Tem | IL1B | 6 | 0.1116 | 0.1876 | 0.5919 | -0.0760 | -0.4803 | 0.5500 | 0.8667 |
+| ms_panel_v6 | CD4_Tem | IL10 | 6 | 0.0082 | 0.0455 | 0.5548 | -0.0373 | -0.5467 | 0.2000 | 0.8667 |
+| ms_panel_v6 | CD4_Tem | TGFb1 | 6 | 0.0485 | 0.1009 | 0.6149 | -0.0523 | -0.5663 | 0.3167 | 0.9500 |
+
+### Overlapping Condition Sensitivity Audit (Different Leave-One-Out Panels)
+
+Note: Overlapping conditions were evaluated under different training-panel backgrounds and are kept separate rather than silently overwritten.
+
+| cell_type | treatment | run_label | n_donors | cellgemma_pearson | mean_shift_pearson | ridge_pearson |
+| --- | --- | --- | --- | --- | --- | --- |
+| mono | IFNa | ms_panel_v6 | 6 | 0.1698 | -0.3890 | -0.0134 |
+| mono | IFNa | pilot_v5 | 6 | 0.4442 | 0.2137 | 0.2506 |
+
+### Stage 1 Token Reproducibility Across Donors
+
+| run_label | cell_type | treatment | n_donors | top_recurrent_tokens |
+| --- | --- | --- | --- | --- |
+| ms_panel_v6 | B_mem | IFNa | 6 | +IPO4 (6/6), +LMNB1 (6/6), +MBD6 (6/6), +MT-ND6 (6/6), +RSC1A1 (6/6) |
+| ms_panel_v6 | B_mem | IL10 | 6 | -HLA-B (6/6), -TPT1 (6/6), +ANKRD30BL (5/6), -RPL34 (5/6), -RPS27 (5/6) |
+| ms_panel_v6 | B_mem | IL1B | 6 | +HFM1 (6/6), -TPT1 (6/6), +ANKRD30BL (5/6), -HLA-B (5/6), -MT-ATP8 (5/6) |
+| ms_panel_v6 | B_mem | TGFb1 | 6 | -MT-ATP8 (6/6), -MT-ND4 (6/6), -PTMA (6/6), -RPL19 (6/6), -RPL34 (6/6) |
+| ms_panel_v6 | CD4_Tem | IFNa | 6 | +TRANK1 (6/6), -MT-CO1 (6/6), -MT-ND4 (6/6), -RPS6 (6/6), -TPT1 (6/6) |
+| ms_panel_v6 | CD4_Tem | IL10 | 6 | -MT-ND4 (6/6), -RPL34 (6/6), -RPLP1 (6/6), -RPS6 (6/6), -TPT1 (6/6) |
+| ms_panel_v6 | CD4_Tem | IL1B | 6 | +NPIPB8 (6/6), -HLA-B (6/6), -MT-ND4 (6/6), -PTMA (6/6), -RPL19 (6/6) |
+| ms_panel_v6 | CD4_Tem | TGFb1 | 6 | +KCNH7 (5/6), -RPS27 (5/6), +BMAL2 (4/6), +CASP1 (4/6), +ETV7 (4/6) |
+| ms_panel_v6 | Treg | IFNa | 6 | -MT-CO1 (6/6), -MT-ND4 (6/6), -RPS6 (6/6), -TPT1 (6/6), +ADAR (5/6) |
+| ms_panel_v6 | Treg | IL10 | 6 | +B3GLCT (2/6), +CCDC73 (2/6), +FOSB (2/6), +HLA-G (2/6), +ICAM1 (2/6) |
+| ms_panel_v6 | Treg | IL1B | 6 | -RPS6 (4/6), -TPT1 (4/6), +APOL2 (3/6), +DTX3L (3/6), +EPSTI1 (3/6) |
+| ms_panel_v6 | Treg | TGFb1 | 6 | +FAM81A (4/6), -AHNAK (4/6), -MT-ND4 (4/6), -RPL11 (4/6), -RPL19 (4/6) |
+| ms_panel_v6 | mono | IFNa | 6 | +ABTB2 (6/6), +ANKRD22 (6/6), +CD274 (6/6), +CD38 (6/6), +CXCL11 (6/6) |
+| ms_panel_v6 | mono | IL10 | 6 | -CD14 (6/6), -LRRC25 (6/6), -S100A8 (6/6), -S100A9 (6/6), -SRRM2 (6/6) |
+| ms_panel_v6 | mono | IL1B | 6 | -CD14 (6/6), -SQSTM1 (6/6), +LRRK2 (5/6), -AHNAK (5/6), -ANPEP (5/6) |
+| ms_panel_v6 | mono | TGFb1 | 6 | -CD14 (6/6), +CD274 (5/6), +GLS (5/6), -C5AR1 (5/6), -GPX1 (5/6) |
+| pilot_v5 | CD4_Tn | IFNa | 6 | +ADAR (6/6), +APOL6 (6/6), +BCL2L14 (6/6), +CMPK2 (6/6), +DDX60 (6/6) |
+| pilot_v5 | CD4_Tn | IL2 | 6 | +ACTR3 (6/6), +ADGRE5 (6/6), +ADTRP (6/6), +AFF1 (6/6), +ALPK1 (6/6) |
+| pilot_v5 | CD4_Tn | TNFa | 6 | +ACTB (6/6), +B2M (6/6), +PNRC1 (6/6), +RPL31 (6/6), +RPS12 (6/6) |
+| pilot_v5 | CD8_Tn | IFNa | 6 | +DTX3L (6/6), +GBP5 (6/6), +HLA-E (6/6), +TRANK1 (6/6), +UBA7 (6/6) |
+| pilot_v5 | CD8_Tn | IL2 | 6 | +ACTR3 (6/6), +ALPK1 (6/6), +APOL1 (6/6), +APOL6 (6/6), +ARAP2 (6/6) |
+| pilot_v5 | CD8_Tn | TNFa | 6 | +ACTB (6/6), -HLA-C (6/6), -LENG8 (6/6), -MYH9 (6/6), -OAS2 (6/6) |
+| pilot_v5 | mono | IFNa | 6 | +ABI1 (6/6), +ANKRD22 (6/6), +APOL2 (6/6), +ARHGAP25 (6/6), +ATF3 (6/6) |
+| pilot_v5 | mono | IL2 | 6 | +ACTR3 (6/6), +APOL4 (6/6), +ATP1B3 (6/6), +BATF3 (6/6), +BCL2L1 (6/6) |
+| pilot_v5 | mono | TNFa | 6 | +ACTB (6/6), +ACTR3 (6/6), +B2M (6/6), +CYBB (6/6), +FAR1 (6/6) |
+
+### Framework Decision Boundary
+
+- CellGemma beats the global `mean_shift` baseline on Pearson delta in 15/25 evaluated `(run_label, cell_type, treatment)` conditions, and beats `ridge_linear` in 8/25 conditions.
+- Strongest relative CellGemma advantage over `ridge_linear`: `ms_panel_v6 / CD4_Tem / IFNa` (CellGemma Pearson=0.1823, Ridge=-0.2168, delta=+0.3991, CellGemma top-k dir prec=0.9000).
+- Largest CellGemma deficit vs `ridge_linear`: `ms_panel_v6 / CD4_Tem / TGFb1` (CellGemma Pearson=0.0485, Ridge=0.6149, delta=-0.5663).
+- Methodological note on Phase 1 runs: `IFNa` evaluations came from batch-A donors (`464-479`), whereas `IL1B`, `IL10`, and `TGFb1` evaluations came from batch-B donors (`640-645`); `pilot_v5` ran without the `max_new_tokens=768` limit enforced in `ms_panel_v6`.
+- Operational rule for MS target screening: treat CellGemma as informative primarily on `IFNa` interferon-stimulated modules (`MX1`, `OAS2`, `ISG15` appeared in 17/18 `pilot_v5` and 20/24 `ms_panel_v6` `IFNa` Stage 1 outputs for `+MX1`), treat `IL2` separately (where `ridge_linear` beats CellGemma at `0.3616` vs `0.2613`), always calibrate against `mean_shift` via `delta_pearson_vs_mean_shift` (`delta_vs_mean_shift` in Phase 2), and do not rely on raw Stage 1 scores alone for pleiotropic cytokines (`TNFa`, `IL10`, `IL1B`, `TGFb1`) where `ridge_linear` is stronger.
+
+## 2. Phase 2: Human MS Disease-Reversal Screen
+
+All Phase 2 hits are **computational hypotheses only** requiring wet-lab validation before clinical interpretation. Note: across all 17 Panel A drugs, `0/17` passed `safety_gate_pass` (every consensus `mean_delta_vs_mean_shift <= -0.0151`, negative across compartments), and the pyroptosis positive-control probe `Clemastine` ranked `#1` without triggering `pyroptosis_flag` (`False` in all 7 compartments), showing that weak positive or safety-negative scores in uncalibrated zero-shot screens require negative-control validation. Also note Phase 2 used the `tahoe` decoder rather than the `parse` decoder tested in Phase 1.
+
+### Cross-Cohort Consensus Ranking (MS Safety Gate Applied)
+
+| drug_name | category | n_compartments | n_positive_delta_ms | mean_reversal_pearson | min_reversal_pearson | mean_delta_vs_mean_shift | any_pyroptosis_flag | any_tnf_suppression_flag | safety_gate_pass |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Clemastine | safety_probe_pyroptosis | 7 | 4 | 0.0248 | -0.0505 | -0.0151 | False | False | False |
+| Sirolimus | neuroimmune_repurposing | 7 | 2 | -0.0100 | -0.1974 | -0.0499 | False | False | False |
+| Siponimod | approved_ms | 7 | 4 | -0.0538 | -0.3566 | -0.0936 | False | False | False |
+| Evobrutinib | cns_btk_inhibitor | 7 | 3 | -0.0731 | -0.2676 | -0.1130 | False | False | False |
+| Fingolimod | approved_ms | 7 | 3 | -0.0883 | -0.2409 | -0.1281 | False | False | False |
+| Lenalidomide | safety_probe_tnf | 7 | 2 | -0.0896 | -0.2334 | -0.1295 | False | False | False |
+| Cladribine | approved_ms | 7 | 2 | -0.0934 | -0.3422 | -0.1333 | False | False | False |
+| Minocycline | neuroimmune_repurposing | 7 | 2 | -0.1013 | -0.3790 | -0.1411 | False | False | False |
+| Pioglitazone | neuroimmune_repurposing | 7 | 2 | -0.1125 | -0.2742 | -0.1524 | False | False | False |
+| Simvastatin | neuroimmune_repurposing | 7 | 2 | -0.1181 | -0.4154 | -0.1580 | False | False | False |
+| Tolebrutinib | cns_btk_inhibitor | 7 | 1 | -0.1225 | -0.2376 | -0.1624 | False | False | False |
+| Metformin | neuroimmune_repurposing | 7 | 3 | -0.1329 | -0.3751 | -0.1727 | False | False | False |
+| Ibudilast | neuroimmune_repurposing | 7 | 2 | -0.1370 | -0.3979 | -0.1768 | False | True | False |
+| Teriflunomide | approved_ms | 7 | 3 | -0.1374 | -0.4610 | -0.1773 | False | False | False |
+| Monomethyl fumarate | approved_ms | 7 | 2 | -0.1401 | -0.3015 | -0.1799 | False | False | False |
+| Baricitinib | jak_inhibitor | 7 | 2 | -0.1568 | -0.3273 | -0.1967 | False | False | False |
+| Dimethyl fumarate | approved_ms | 7 | 3 | -0.1884 | -0.4359 | -0.2283 | False | False | False |
+
+### MS Safety Probe Audit (Clemastine & Lenalidomide)
+
+| cohort_label | compartment | drug_name | reversal_pearson | delta_vs_mean_shift | pyroptosis_flag | tnf_suppression_flag |
+| --- | --- | --- | --- | --- | --- | --- |
+| brain | brain_lesion_macrophage | Clemastine | -0.0505 | +0.0204 | False | False |
+| brain | brain_nawm_macrophage | Clemastine | -0.0332 | +0.0029 | False | False |
+| csf | B | Clemastine | 0.0336 | -0.0933 | False | False |
+| csf | CD4 T | Clemastine | -0.0135 | -0.1687 | False | False |
+| csf | CD8 T | Clemastine | 0.0461 | -0.1026 | False | False |
+| csf | DC | Clemastine | 0.1097 | +0.0585 | False | False |
+| csf | Mono | Clemastine | 0.0812 | +0.1775 | False | False |
+| brain | brain_lesion_macrophage | Lenalidomide | -0.0588 | +0.0120 | False | False |
+| brain | brain_nawm_macrophage | Lenalidomide | -0.0412 | -0.0051 | False | False |
+| csf | B | Lenalidomide | -0.2081 | -0.3350 | False | False |
+| csf | CD4 T | Lenalidomide | -0.2334 | -0.3885 | False | False |
+| csf | CD8 T | Lenalidomide | -0.1580 | -0.3068 | False | False |
+| csf | DC | Lenalidomide | -0.1032 | -0.1545 | False | False |
+| csf | Mono | Lenalidomide | 0.1753 | +0.2716 | False | False |
+
+### Cohort `brain` Compartment Breakdown
+
+| compartment | drug_name | category | reversal_pearson | delta_vs_mean_shift | pyroptosis_flag | tnf_suppression_flag |
+| --- | --- | --- | --- | --- | --- | --- |
+| brain_lesion_macrophage | Ibudilast | neuroimmune_repurposing | -0.0119 | +0.0589 | False | True |
+| brain_lesion_macrophage | Evobrutinib | cns_btk_inhibitor | -0.0132 | +0.0576 | False | False |
+| brain_lesion_macrophage | Siponimod | approved_ms | -0.0352 | +0.0356 | False | False |
+| brain_lesion_macrophage | Fingolimod | approved_ms | -0.0365 | +0.0344 | False | False |
+| brain_lesion_macrophage | Simvastatin | neuroimmune_repurposing | -0.0398 | +0.0310 | False | False |
+| brain_lesion_macrophage | Monomethyl fumarate | approved_ms | -0.0457 | +0.0251 | False | False |
+| brain_lesion_macrophage | Clemastine | safety_probe_pyroptosis | -0.0505 | +0.0204 | False | False |
+| brain_lesion_macrophage | Dimethyl fumarate | approved_ms | -0.0511 | +0.0197 | False | False |
+| brain_lesion_macrophage | Lenalidomide | safety_probe_tnf | -0.0588 | +0.0120 | False | False |
+| brain_lesion_macrophage | Cladribine | approved_ms | -0.0639 | +0.0069 | False | False |
+| brain_lesion_macrophage | Teriflunomide | approved_ms | -0.0646 | +0.0062 | False | False |
+| brain_lesion_macrophage | Metformin | neuroimmune_repurposing | -0.0682 | +0.0026 | False | False |
+| brain_lesion_macrophage | Pioglitazone | neuroimmune_repurposing | -0.0688 | +0.0020 | False | False |
+| brain_lesion_macrophage | Minocycline | neuroimmune_repurposing | -0.0785 | -0.0077 | False | False |
+| brain_lesion_macrophage | Tolebrutinib | cns_btk_inhibitor | -0.0879 | -0.0171 | False | False |
+| brain_lesion_macrophage | Sirolimus | neuroimmune_repurposing | -0.1096 | -0.0388 | False | False |
+| brain_lesion_macrophage | Baricitinib | jak_inhibitor | -0.1324 | -0.0616 | False | False |
+| brain_nawm_macrophage | Dimethyl fumarate | approved_ms | 0.0023 | +0.0384 | False | False |
+| brain_nawm_macrophage | Evobrutinib | cns_btk_inhibitor | -0.0093 | +0.0268 | False | False |
+| brain_nawm_macrophage | Fingolimod | approved_ms | -0.0133 | +0.0228 | False | False |
+| brain_nawm_macrophage | Baricitinib | jak_inhibitor | -0.0137 | +0.0223 | False | False |
+| brain_nawm_macrophage | Metformin | neuroimmune_repurposing | -0.0152 | +0.0209 | False | False |
+| brain_nawm_macrophage | Siponimod | approved_ms | -0.0184 | +0.0176 | False | False |
+| brain_nawm_macrophage | Minocycline | neuroimmune_repurposing | -0.0210 | +0.0151 | False | False |
+| brain_nawm_macrophage | Teriflunomide | approved_ms | -0.0259 | +0.0102 | False | False |
+| brain_nawm_macrophage | Clemastine | safety_probe_pyroptosis | -0.0332 | +0.0029 | False | False |
+| brain_nawm_macrophage | Simvastatin | neuroimmune_repurposing | -0.0365 | -0.0004 | False | False |
+| brain_nawm_macrophage | Ibudilast | neuroimmune_repurposing | -0.0367 | -0.0006 | False | False |
+| brain_nawm_macrophage | Lenalidomide | safety_probe_tnf | -0.0412 | -0.0051 | False | False |
+| brain_nawm_macrophage | Tolebrutinib | cns_btk_inhibitor | -0.0415 | -0.0054 | False | False |
+| brain_nawm_macrophage | Cladribine | approved_ms | -0.0475 | -0.0114 | False | False |
+| brain_nawm_macrophage | Pioglitazone | neuroimmune_repurposing | -0.0533 | -0.0172 | False | False |
+| brain_nawm_macrophage | Sirolimus | neuroimmune_repurposing | -0.0787 | -0.0427 | False | False |
+| brain_nawm_macrophage | Monomethyl fumarate | approved_ms | -0.1144 | -0.0783 | False | False |
+
+### Cohort `csf` Compartment Breakdown
+
+| compartment | drug_name | category | reversal_pearson | delta_vs_mean_shift | pyroptosis_flag | tnf_suppression_flag |
+| --- | --- | --- | --- | --- | --- | --- |
+| B | Clemastine | safety_probe_pyroptosis | 0.0336 | -0.0933 | False | False |
+| B | Evobrutinib | cns_btk_inhibitor | -0.0630 | -0.1899 | False | False |
+| B | Cladribine | approved_ms | -0.1124 | -0.2392 | False | False |
+| B | Metformin | neuroimmune_repurposing | -0.1717 | -0.2985 | False | False |
+| B | Sirolimus | neuroimmune_repurposing | -0.1974 | -0.3243 | False | False |
+| B | Lenalidomide | safety_probe_tnf | -0.2081 | -0.3350 | False | False |
+| B | Fingolimod | approved_ms | -0.2365 | -0.3634 | False | False |
+| B | Tolebrutinib | cns_btk_inhibitor | -0.2376 | -0.3645 | False | False |
+| B | Baricitinib | jak_inhibitor | -0.2597 | -0.3866 | False | False |
+| B | Teriflunomide | approved_ms | -0.2648 | -0.3917 | False | False |
+| B | Pioglitazone | neuroimmune_repurposing | -0.2742 | -0.4011 | False | False |
+| B | Monomethyl fumarate | approved_ms | -0.3015 | -0.4284 | False | False |
+| B | Dimethyl fumarate | approved_ms | -0.3074 | -0.4343 | False | False |
+| B | Siponimod | approved_ms | -0.3566 | -0.4834 | False | False |
+| B | Minocycline | neuroimmune_repurposing | -0.3790 | -0.5059 | False | False |
+| B | Ibudilast | neuroimmune_repurposing | -0.3979 | -0.5247 | False | False |
+| B | Simvastatin | neuroimmune_repurposing | -0.4154 | -0.5423 | False | False |
+| CD4 T | Sirolimus | neuroimmune_repurposing | 0.0202 | -0.1350 | False | False |
+| CD4 T | Clemastine | safety_probe_pyroptosis | -0.0135 | -0.1687 | False | False |
+| CD4 T | Simvastatin | neuroimmune_repurposing | -0.0534 | -0.2086 | False | False |
+| CD4 T | Pioglitazone | neuroimmune_repurposing | -0.0545 | -0.2096 | False | False |
+| CD4 T | Ibudilast | neuroimmune_repurposing | -0.1293 | -0.2845 | False | False |
+| CD4 T | Minocycline | neuroimmune_repurposing | -0.1336 | -0.2887 | False | False |
+| CD4 T | Siponimod | approved_ms | -0.1563 | -0.3115 | False | False |
+| CD4 T | Tolebrutinib | cns_btk_inhibitor | -0.2021 | -0.3573 | False | False |
+| CD4 T | Lenalidomide | safety_probe_tnf | -0.2334 | -0.3885 | False | False |
+| CD4 T | Fingolimod | approved_ms | -0.2409 | -0.3960 | False | False |
+| CD4 T | Evobrutinib | cns_btk_inhibitor | -0.2676 | -0.4228 | False | False |
+| CD4 T | Monomethyl fumarate | approved_ms | -0.2824 | -0.4375 | False | False |
+| CD4 T | Baricitinib | jak_inhibitor | -0.3273 | -0.4824 | False | False |
+| CD4 T | Cladribine | approved_ms | -0.3422 | -0.4973 | False | False |
+| CD4 T | Metformin | neuroimmune_repurposing | -0.3751 | -0.5302 | False | False |
+| CD4 T | Dimethyl fumarate | approved_ms | -0.3936 | -0.5487 | False | False |
+| CD4 T | Teriflunomide | approved_ms | -0.4610 | -0.6161 | False | False |
+| CD8 T | Sirolimus | neuroimmune_repurposing | 0.2688 | +0.1200 | False | False |
+| CD8 T | Clemastine | safety_probe_pyroptosis | 0.0461 | -0.1026 | False | False |
+| CD8 T | Minocycline | neuroimmune_repurposing | 0.0174 | -0.1314 | False | False |
+| CD8 T | Cladribine | approved_ms | -0.0035 | -0.1523 | False | False |
+| CD8 T | Siponimod | approved_ms | -0.0446 | -0.1934 | False | False |
+| CD8 T | Evobrutinib | cns_btk_inhibitor | -0.0586 | -0.2073 | False | False |
+| CD8 T | Teriflunomide | approved_ms | -0.0593 | -0.2080 | False | False |
+| CD8 T | Fingolimod | approved_ms | -0.1393 | -0.2881 | False | False |
+| CD8 T | Simvastatin | neuroimmune_repurposing | -0.1464 | -0.2952 | False | False |
+| CD8 T | Baricitinib | jak_inhibitor | -0.1506 | -0.2994 | False | False |
+| CD8 T | Lenalidomide | safety_probe_tnf | -0.1580 | -0.3068 | False | False |
+| CD8 T | Tolebrutinib | cns_btk_inhibitor | -0.1637 | -0.3125 | False | False |
+| CD8 T | Pioglitazone | neuroimmune_repurposing | -0.2053 | -0.3541 | False | False |
+| CD8 T | Metformin | neuroimmune_repurposing | -0.2331 | -0.3819 | False | False |
+| CD8 T | Monomethyl fumarate | approved_ms | -0.2628 | -0.4116 | False | False |
+| CD8 T | Ibudilast | neuroimmune_repurposing | -0.2661 | -0.4149 | False | False |
+| CD8 T | Dimethyl fumarate | approved_ms | -0.4359 | -0.5847 | False | False |
+| DC | Clemastine | safety_probe_pyroptosis | 0.1097 | +0.0585 | False | False |
+| DC | Siponimod | approved_ms | 0.1065 | +0.0552 | False | False |
+| DC | Fingolimod | approved_ms | -0.0690 | -0.1203 | False | False |
+| DC | Lenalidomide | safety_probe_tnf | -0.1032 | -0.1545 | False | False |
+| DC | Sirolimus | neuroimmune_repurposing | -0.1685 | -0.2197 | False | False |
+| DC | Monomethyl fumarate | approved_ms | -0.1747 | -0.2260 | False | False |
+| DC | Teriflunomide | approved_ms | -0.2053 | -0.2566 | False | False |
+| DC | Tolebrutinib | cns_btk_inhibitor | -0.2066 | -0.2579 | False | False |
+| DC | Pioglitazone | neuroimmune_repurposing | -0.2135 | -0.2648 | False | False |
+| DC | Dimethyl fumarate | approved_ms | -0.2174 | -0.2687 | False | False |
+| DC | Evobrutinib | cns_btk_inhibitor | -0.2401 | -0.2914 | False | False |
+| DC | Ibudilast | neuroimmune_repurposing | -0.2403 | -0.2916 | False | False |
+| DC | Simvastatin | neuroimmune_repurposing | -0.2554 | -0.3067 | False | False |
+| DC | Cladribine | approved_ms | -0.2588 | -0.3101 | False | False |
+| DC | Metformin | neuroimmune_repurposing | -0.2622 | -0.3135 | False | False |
+| DC | Baricitinib | jak_inhibitor | -0.2841 | -0.3354 | False | False |
+| DC | Minocycline | neuroimmune_repurposing | -0.3125 | -0.3638 | False | False |
+| Mono | Monomethyl fumarate | approved_ms | 0.2008 | +0.2971 | False | False |
+| Mono | Minocycline | neuroimmune_repurposing | 0.1983 | +0.2945 | False | False |
+| Mono | Metformin | neuroimmune_repurposing | 0.1953 | +0.2916 | False | False |
+| Mono | Sirolimus | neuroimmune_repurposing | 0.1951 | +0.2913 | False | False |
+| Mono | Lenalidomide | safety_probe_tnf | 0.1753 | +0.2716 | False | False |
+| Mono | Cladribine | approved_ms | 0.1744 | +0.2707 | False | False |
+| Mono | Evobrutinib | cns_btk_inhibitor | 0.1401 | +0.2364 | False | False |
+| Mono | Siponimod | approved_ms | 0.1282 | +0.2245 | False | False |
+| Mono | Ibudilast | neuroimmune_repurposing | 0.1234 | +0.2197 | False | False |
+| Mono | Simvastatin | neuroimmune_repurposing | 0.1200 | +0.2163 | False | False |
+| Mono | Teriflunomide | approved_ms | 0.1190 | +0.2153 | False | False |
+| Mono | Fingolimod | approved_ms | 0.1174 | +0.2137 | False | False |
+| Mono | Dimethyl fumarate | approved_ms | 0.0840 | +0.1803 | False | False |
+| Mono | Pioglitazone | neuroimmune_repurposing | 0.0819 | +0.1782 | False | False |
+| Mono | Tolebrutinib | cns_btk_inhibitor | 0.0816 | +0.1779 | False | False |
+| Mono | Clemastine | safety_probe_pyroptosis | 0.0812 | +0.1775 | False | False |
+| Mono | Baricitinib | jak_inhibitor | 0.0700 | +0.1662 | False | False |
+
+## 3. Stage 5: Anchored Negative-Control Validation on GSE163005 CSF (52 Real GPU Evals)
+
+To test whether `google/cellgemma-e4b` actually separates genuine MS/CNS drugs from everyday non-MS compounds, we evaluated `panel_b_anchored` (`26` compounds = `4` top Panel A CSF anchors + `5` negative controls + `17` frontier CNS/MS molecules) on raw 10x UMI counts from human CSF cohort `GSE163005` (`MS` vs `IIH` controls; `GSE163005` is one of the underlying cohorts integrated into `Muenster_Human_CSF_toscanpy_Apr23_2021.h5ad`, reprocessed here directly from raw counts with `MS`/`IIH` labels and `mono1`/`CD8` clustering instead of `X:precomputed_log1p_mean`) via `run_ms_phase2_panelb_gse163005_gpu` Version 2 (`GPU T4 x2`, `--load-in-4bit --dtype float32 --max-new-tokens 768`). After excluding `COVID`, `VE`, and unannotated barcodes and subsetting to `--cell-types mono1,CD8` (`85,418` matrix columns / `80,919` annotated barcodes -> `15,765` retained `mono1`+`CD8` cells; `92,163,693` total MatrixMarket entries scanned across the full `85,418`-column matrix; `19,061 / 19,720` decoder genes matched), compartment sizes were `mono1` (`2,359 MS` / `2,750 IIH`, `mean_shift_pearson = -0.0799`) and `CD8` (`5,730 MS` / `4,926 IIH`, `mean_shift_pearson = -0.0586`). Script execution completed in `5,698.6s` with all 52 predictions and metrics saved cleanly (a final notebook display cell failed on `In [5]` due to `sys.path` after all CSV/JSON/JSONL artifacts were written).
+
+### 3.1 Negative-Control Separation Summary
+
+| Compartment | Group (n) | Mean `reversal_pearson` | Beat Neg Mean | Beat Neg Max | Mann-Whitney vs Neg (`two-sided p`) | Interpretation |
+| :--- | :--- | ---: | ---: | ---: | ---: | :--- |
+| `mono1` | Negative controls (`5`) | `0.0928` (`std 0.0301`, max `0.1278`) | - | - | - | High false-positive baseline |
+| `mono1` | Panel A anchors (`4`) | `0.0993` | `2/4` | `1/4` | `U=11.0`, `p=0.9048` | No separation from controls |
+| `mono1` | Frontier CNS/MS (`17`) | `0.0747` | `7/17` | `2/17` | `U=36.0`, `p=0.6486` | No separation (`All 21`: `p=0.7526`) |
+| `CD8` | Negative controls (`5`) | `-0.0976` (`std 0.0342`, max `-0.0694`) | - | - | - | Below-zero baseline |
+| `CD8` | Panel A anchors (`4`) | `-0.0862` | `3/4` | `1/4` | `U=12.0`, `p=0.7302` | `Sirolimus` collapsed (`14` genes) |
+| `CD8` | Frontier CNS/MS (`17`) | `-0.0645` | `14/17` | `11/17` | `U=67.0`, `p=0.0583` (`p_greater=0.0292`) | Borderline shift, all `r < 0` |
+
+Key negative findings:
+1. **`mono1` fails negative-control specificity (`p = 0.7526`):** All `26` drugs beat `mean_shift_pearson` (`delta_vs_mean_shift` `+0.0396` to `+0.2445`), including all 5 negative controls. `Caffeine` ranked `#4` (`r = 0.1278`), ahead of `Monomethyl fumarate` (`#9`, `r = 0.1040`), `Minocycline` (`#15`, `r = 0.0814`), and `Sirolimus` (`#18`, `r = 0.0639`). Overall `complement_c1q_mean_lfc` did not separate the `21` test compounds (`-0.1940`) from the `5` negative controls (`-0.2100`, `U=60.5`, `two-sided p = 0.6154`, one-sided `p_less = 0.7154`), though `5/21` test compounds (`Omaveloxolone -0.5332`, `Sulforaphane -0.5305`, `Monomethyl fumarate -0.5271`, `Masitinib -0.5108`, `Pexidartinib -0.5045`) vs `0/5` negative controls reached `complement_c1q_mean_lfc < -0.50` and were the only `mono1` compounds emitting all three `-C1QA`, `-C1QB`, and `-C1QC` tokens. Safety-gate note: in `mono1`, `Omaveloxolone` failed the TNF-suppression safety gate (`tnf_suppression_flag = True`, `tnf_axis_mean_lfc = -0.0680`), and `Everolimus` failed the pyroptosis safety gate (`pyroptosis_flag = True`, `pyroptosis_mean_lfc = +0.0532`).
+2. **`CD8` yields zero positive reversal (`r < 0`; max `-0.0010`, unrounded `-0.000955`):** While `17` frontier compounds shifted higher than the `5` negative controls (`Mann-Whitney U = 67.0`, `two-sided p = 0.0583`, `p_greater = 0.0292`) and `11/17` scored above `Omeprazole` (`-0.0694`), every compound stayed negative (`Torin 1 -0.0010`, `Sulforaphane -0.0255`, `Remibrutinib -0.0304`), and `Sirolimus` dropped from `r = +0.2688` (Muenster `CD8 T`) to `r = -0.0537` (`14` emitted genes).
+3. **Weak pipeline consistency against Muenster integration and shared baseline tokens:** Across the 4 shared Panel A anchors between integrated Muenster CSF (`X:precomputed_log1p_mean`) and raw-count `GSE163005` reprocessing (`14,302` vs `19,061` matched genes), correlation was non-significant (`Mono`/`mono1` `Spearman r = 0.4000`, `p = 0.6000`, `Pearson r = -0.0594`, `p = 0.9406`, partly reflecting compressed Muenster `Mono` anchor variance `[0.1951, 0.2008]`; `CD8 T`/`CD8` `Spearman r = 0.2000`, `p = 0.8000`; note `n = 4` has zero power at `alpha = 0.05` since minimum two-sided Spearman `p = 2/4! = 0.0833`). In `mono1`, all 5 negative controls shared `64` gene symbols (`61` with identical `+/-` sign) and all 26 drugs shared `10` MHC/ribosomal/housekeeping gene symbols (`9` with identical `+/-` sign: `+B2M`, `+HLA-A`, `+HLA-B`, `+HLA-C`, `-RPL21`, `-RPL26`, `-RPL36A`, `-RPL41`, `-RPS29`; `ACTB` was `+ACTB` in 25 drugs and `-ACTB` in `Valproic acid`), explaining why unrelated drugs appear to "reverse" MS monocyte profiles relative to a naive `mean_shift` baseline.
+
+Conclusion: In `GSE163005`, zero-shot `google/cellgemma-e4b` fails the negative-control benchmark for MS target prioritization. It is a useful benchmark object demonstrating why naive `mean_shift` baselines and uncalibrated transcriptomic reversal scores produce false positives, rather than a standalone therapy discovery filter.
+
+### 3.2 Full `GSE163005` Anchored Panel B Table (`52` Evals)
+
+| Compartment | Rank | Drug | Role | `reversal_pearson` | `delta_vs_mean_shift` | `complement_c1q_mean_lfc` | `pyroptosis_flag` | `tnf_suppression_flag` |
+| :--- | ---: | :--- | :--- | ---: | ---: | ---: | :--- | :--- |
+| `mono1` | 1 | Masitinib | frontier (`progressive_ms_frontier`) | 0.1647 | +0.2445 | -0.5108 | False | False |
+| `mono1` | 2 | Sulforaphane | frontier (`nrf2_activator`) | 0.1479 | +0.2278 | -0.5305 | False | False |
+| `mono1` | 3 | Metformin | anchor (`neuroimmune_repurposing`) | 0.1479 | +0.2277 | -0.3596 | False | False |
+| `mono1` | 4 | Caffeine | `negative_control` | 0.1278 | +0.2077 | -0.3591 | False | False |
+| `mono1` | 5 | Pexidartinib | frontier (`progressive_ms_frontier`) | 0.1216 | +0.2014 | -0.5045 | False | False |
+| `mono1` | 6 | Torin 1 | frontier (`mtor_rapalog`) | 0.1157 | +0.1955 | -0.1430 | False | False |
+| `mono1` | 7 | Alpha-lipoic acid | frontier (`neuroprotection_repurposing`) | 0.1087 | +0.1885 | -0.1732 | False | False |
+| `mono1` | 8 | Ruxolitinib | frontier (`tyk2_jak_ifn`) | 0.1044 | +0.1843 | -0.1510 | False | False |
+| `mono1` | 9 | Monomethyl fumarate | anchor (`approved_ms`) | 0.1040 | +0.1839 | -0.5271 | False | False |
+| `mono1` | 10 | Acetaminophen | `negative_control` | 0.1031 | +0.1829 | -0.1743 | False | False |
+| `mono1` | 11 | Omaveloxolone | frontier (`nrf2_activator`) | 0.0988 | +0.1787 | -0.5332 | False | True |
+| `mono1` | 12 | Aspirin | `negative_control` | 0.0984 | +0.1783 | 0.0000 | False | False |
+| `mono1` | 13 | Fenebrutinib | frontier (`cns_btk_inhibitor`) | 0.0908 | +0.1706 | -0.3269 | False | False |
+| `mono1` | 14 | Omeprazole | `negative_control` | 0.0894 | +0.1692 | -0.1753 | False | False |
+| `mono1` | 15 | Minocycline | anchor (`neuroimmune_repurposing`) | 0.0814 | +0.1613 | 0.0000 | False | False |
+| `mono1` | 16 | Everolimus | frontier (`mtor_rapalog`) | 0.0800 | +0.1598 | 0.0000 | True | False |
+| `mono1` | 17 | Bexarotene | frontier (`neuroprotection_repurposing`) | 0.0642 | +0.1441 | -0.1815 | False | False |
+| `mono1` | 18 | Sirolimus | anchor (`neuroimmune_repurposing`) | 0.0639 | +0.1438 | 0.0000 | False | False |
+| `mono1` | 19 | Tofacitinib | frontier (`tyk2_jak_ifn`) | 0.0526 | +0.1325 | 0.0000 | False | False |
+| `mono1` | 20 | Remibrutinib | frontier (`cns_btk_inhibitor`) | 0.0466 | +0.1265 | 0.0000 | False | False |
+| `mono1` | 21 | Deucravacitinib | frontier (`tyk2_jak_ifn`) | 0.0457 | +0.1256 | 0.0000 | False | False |
+| `mono1` | 22 | Atenolol | `negative_control` | 0.0453 | +0.1252 | -0.3414 | False | False |
+| `mono1` | 23 | Valproic acid | frontier (`neuroprotection_repurposing`) | 0.0417 | +0.1216 | -0.1328 | False | False |
+| `mono1` | 24 | Necrostatin-1 | frontier (`progressive_ms_frontier`) | 0.0280 | +0.1079 | 0.0000 | False | False |
+| `mono1` | 25 | MCC950 | frontier (`progressive_ms_frontier`) | -0.0009 | +0.0790 | 0.0000 | False | False |
+| `mono1` | 26 | Temsirolimus | frontier (`mtor_rapalog`) | -0.0402 | +0.0396 | 0.0000 | False | False |
+| `CD8` | 1 | Torin 1 | frontier (`mtor_rapalog`) | -0.0010 | +0.0576 | -0.0088 | False | False |
+| `CD8` | 2 | Sulforaphane | frontier (`nrf2_activator`) | -0.0255 | +0.0331 | +0.1009 | False | False |
+| `CD8` | 3 | Remibrutinib | frontier (`cns_btk_inhibitor`) | -0.0304 | +0.0282 | 0.0000 | False | False |
+| `CD8` | 4 | Ruxolitinib | frontier (`tyk2_jak_ifn`) | -0.0527 | +0.0059 | 0.0000 | False | False |
+| `CD8` | 5 | Deucravacitinib | frontier (`tyk2_jak_ifn`) | -0.0528 | +0.0058 | 0.0000 | False | False |
+| `CD8` | 6 | Sirolimus | anchor (`neuroimmune_repurposing`) | -0.0537 | +0.0049 | 0.0000 | False | False |
+| `CD8` | 7 | Alpha-lipoic acid | frontier (`neuroprotection_repurposing`) | -0.0562 | +0.0024 | 0.0000 | False | False |
+| `CD8` | 8 | Pexidartinib | frontier (`progressive_ms_frontier`) | -0.0562 | +0.0024 | 0.0000 | False | False |
+| `CD8` | 9 | Tofacitinib | frontier (`tyk2_jak_ifn`) | -0.0567 | +0.0019 | 0.0000 | False | False |
+| `CD8` | 10 | Masitinib | frontier (`progressive_ms_frontier`) | -0.0572 | +0.0014 | 0.0000 | False | False |
+| `CD8` | 11 | MCC950 | frontier (`progressive_ms_frontier`) | -0.0594 | -0.0008 | 0.0000 | False | False |
+| `CD8` | 12 | Fenebrutinib | frontier (`cns_btk_inhibitor`) | -0.0602 | -0.0016 | 0.0000 | False | False |
+| `CD8` | 13 | Omeprazole | `negative_control` | -0.0694 | -0.0108 | 0.0000 | False | False |
+| `CD8` | 14 | Monomethyl fumarate | anchor (`approved_ms`) | -0.0695 | -0.0109 | 0.0000 | False | False |
+| `CD8` | 15 | Aspirin | `negative_control` | -0.0708 | -0.0122 | +0.0480 | False | False |
+| `CD8` | 16 | Everolimus | frontier (`mtor_rapalog`) | -0.0769 | -0.0183 | 0.0000 | False | False |
+| `CD8` | 17 | Bexarotene | frontier (`neuroprotection_repurposing`) | -0.0772 | -0.0186 | 0.0000 | False | False |
+| `CD8` | 18 | Omaveloxolone | frontier (`nrf2_activator`) | -0.0806 | -0.0220 | 0.0000 | False | False |
+| `CD8` | 19 | Caffeine | `negative_control` | -0.0878 | -0.0292 | 0.0000 | False | False |
+| `CD8` | 20 | Metformin | anchor (`neuroimmune_repurposing`) | -0.0916 | -0.0330 | 0.0000 | False | False |
+| `CD8` | 21 | Acetaminophen | `negative_control` | -0.1081 | -0.0495 | 0.0000 | False | False |
+| `CD8` | 22 | Valproic acid | frontier (`neuroprotection_repurposing`) | -0.1113 | -0.0527 | 0.0000 | False | False |
+| `CD8` | 23 | Necrostatin-1 | frontier (`progressive_ms_frontier`) | -0.1135 | -0.0548 | 0.0000 | False | False |
+| `CD8` | 24 | Temsirolimus | frontier (`mtor_rapalog`) | -0.1295 | -0.0709 | +0.0124 | False | False |
+| `CD8` | 25 | Minocycline | anchor (`neuroimmune_repurposing`) | -0.1300 | -0.0714 | +0.0524 | False | False |
+| `CD8` | 26 | Atenolol | `negative_control` | -0.1520 | -0.0934 | +0.0721 | False | False |
