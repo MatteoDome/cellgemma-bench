@@ -318,6 +318,8 @@ def test_phase2_checkpoint_resume_signature_and_guards(
         "load_in_4bit": False,
         "dtype": "auto",
         "max_new_tokens": 256,
+        "temperature": 0.7,
+        "seed": None,
         "compartments": sorted(compartments.keys()),
         "drugs": [d.name for d in drugs],
     }
@@ -1278,3 +1280,172 @@ def test_gse163005_loader_and_cli(
             protein_coding_genes=genes_505,
             cell_type_col="cell_type",
         )
+
+
+def test_contrastive_scoring_patient_bootstrap_and_ablation_notebook(tmp_path: Path) -> None:
+    from cellgemma_bench.ms_screen import compute_contrastive_reversal_scores
+
+    genes = ["C1QA", "C1QB", "C1QC", "P2RY12", "TNF"]
+    rev = np.array([-2.0, -2.0, -2.0, 3.0, -1.0], dtype=np.float32)
+    # Two negative controls with shared generic stress signature [-1, -1, 0, 1, 0] + small noise
+    neg1 = np.array([-1.0, -1.0, 0.0, 1.0, 0.2], dtype=np.float32)
+    neg2 = np.array([-1.0, -1.0, 0.0, 1.0, -0.2], dtype=np.float32)
+    # Active candidate adds true disease reversal on top of generic centroid
+    act = np.array([-2.0, -2.0, -2.0, 3.0, -1.0], dtype=np.float32)
+
+    scores = compute_contrastive_reversal_scores(
+        pred_lfcs_by_drug={"Neg1": neg1, "Neg2": neg2, "Act": act},
+        reversal_vec=rev,
+        genes=genes,
+        negative_control_names=("Neg1", "Neg2"),
+    )
+    neg1_r = scores["Neg1"]["contrastive_reversal_pearson"]
+    neg2_r = scores["Neg2"]["contrastive_reversal_pearson"]
+    act_r = scores["Act"]["contrastive_reversal_pearson"]
+    act_c1q = scores["Act"]["contrastive_complement_c1q_mean_lfc"]
+    assert neg1_r is not None and neg1_r < 0.0
+    assert neg2_r is not None and neg2_r > 0.0
+    # Act contrastive = act - mean(neg1, neg2) = [-1, -1, -2, 2, -1]
+    assert act_r is not None and act_r > 0.9
+    assert act_c1q is not None and act_c1q == pytest.approx((-1.0 - 1.0 - 2.0) / 3.0, abs=1e-5)
+
+    with pytest.raises(ValueError, match="At least 2 negative controls"):
+        compute_contrastive_reversal_scores(
+            {"Neg1": neg1, "Act": act}, rev, genes, ("Neg1",)
+        )
+
+    # Synthetic patient-level bootstrap + --save-lfc-npz + contrastive CLI smoke
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root / "scripts") not in sys.path:
+        sys.path.insert(0, str(repo_root / "scripts"))
+    import gse163005_patient_bootstrap as pb_boot
+    import run_ms_phase2 as p2
+
+    smoke_dir = tmp_path / "contrastive_smoke"
+    lfc_npz = smoke_dir / "pred_lfcs.npz"
+    rc = p2.main(
+        [
+            "--synthetic-smoke",
+            "--drug-panel",
+            "panel_b_anchored",
+            "--save-lfc-npz",
+            str(lfc_npz),
+            "--output-dir",
+            str(smoke_dir),
+        ]
+    )
+    assert rc == 0
+    assert lfc_npz.is_file()
+    smoke_df = pd.read_csv(smoke_dir / "ms_drug_screen_summary.csv")
+    assert "contrastive_reversal_pearson" in smoke_df.columns
+    # Synthetic smoke emits identical tokens for all 26 drugs -> zero contrastive norm -> NaN
+    assert smoke_df["contrastive_reversal_pearson"].isna().all()
+    assert "contrastive_complement_c1q_mean_lfc" in smoke_df.columns
+    assert smoke_df["contrastive_complement_c1q_mean_lfc"].notna().all()
+
+    # Patient bootstrap on synthetic 4-patient GSE163005 cohort (2 MS, 2 IIH)
+    gse_boot_dir = tmp_path / "gse_boot"
+    gse_boot_dir.mkdir()
+    with np.load(lfc_npz, allow_pickle=False) as arc:
+        boot_genes = [str(g) for g in arc["genes"].tolist()]
+    feat_lines = [f"ENSG{i:04d}\t{g}\tGene Expression" for i, g in enumerate(boot_genes)]
+    _write_gz_text(gse_boot_dir / "GSE163005_features.tsv.gz", "\n".join(feat_lines) + "\n")
+    bcs = ["P1_0", "P2_0", "P3_0", "P4_0"]
+    _write_gz_text(gse_boot_dir / "GSE163005_barcodes.tsv.gz", "\n".join(bcs) + "\n")
+    pd.DataFrame({"": bcs, "x": ["MS", "MS", "IIH", "IIH"]}).to_csv(
+        gse_boot_dir / "GSE163005_annotation_dx.csv.gz", index=False
+    )
+    pd.DataFrame({"": bcs, "x": ["myeloid_csf"] * 4}).to_csv(
+        gse_boot_dir / "GSE163005_annotation_cluster.csv.gz", index=False
+    )
+    pd.DataFrame({"": bcs, "x": ["MS1", "MS2", "IIH1", "IIH2"]}).to_csv(
+        gse_boot_dir / "GSE163005_annotation_patients.csv.gz", index=False
+    )
+    mtx_entries = [
+        (r, c, (r * 3 + c) if c <= 2 else (max(1, (len(boot_genes) - r + 1) * 3 + c)))
+        for c in range(1, 5)
+        for r in range(1, len(boot_genes) + 1)
+    ]
+    _write_gz_text(
+        gse_boot_dir / "GSE163005_matrix.mtx.gz",
+        "\n".join(
+            [
+                "%%MatrixMarket matrix coordinate integer general",
+                f"{len(boot_genes)} 4 {len(mtx_entries)}",
+                *[f"{r} {c} {v}" for r, c, v in mtx_entries],
+            ]
+        )
+        + "\n",
+    )
+    boot_json = tmp_path / "boot.json"
+    boot_cli_rc = pb_boot.main(
+        [
+            "--gse163005-dir",
+            str(gse_boot_dir),
+            "--lfc-npz",
+            str(lfc_npz),
+            "--summary-csv",
+            str(smoke_dir / "ms_drug_screen_summary.csv"),
+            "--output-json",
+            str(boot_json),
+            "--n-boot",
+            "25",
+            "--seed",
+            "7",
+        ]
+    )
+    assert boot_cli_rc == 0
+    boot_report = json.loads(boot_json.read_text(encoding="utf-8"))
+    comp_rep = boot_report["compartments"]["myeloid_csf"]
+    assert comp_rep["n_ms_patients"] == 2
+    assert comp_rep["n_control_patients"] == 2
+    assert 0.0 <= comp_rep["raw_auc_boot"]["median"] <= 1.0
+    assert comp_rep["contrastive_auc_boot"]["median"] is None
+    assert "caffeine_beat_anchor_raw_frac" in comp_rep
+    assert comp_rep["caffeine_beat_anchor_contrastive_frac"]["p_caffeine_gt_Metformin"] is None
+    assert boot_json.is_file()
+
+    with pytest.raises(ValueError, match="finite"):
+        pb_boot._fast_pearson_matrix(
+            np.array([[1.0, float("nan")]], dtype=np.float64),
+            np.array([1.0, 2.0], dtype=np.float64),
+        )
+
+    bad_csv = tmp_path / "bad_cats.csv"
+    bad_csv.write_text(
+        "compartment,drug_name,category\n"
+        "mono1,DrugA,approved_ms\n"
+        "CD8,DrugA,negative_control\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Inconsistent category"):
+        pb_boot.run_patient_bootstrap(
+            gse_dir=gse_boot_dir,
+            lfc_npz=lfc_npz,
+            summary_csv=bad_csv,
+            output_json=tmp_path / "bad_boot.json",
+            n_boot=5,
+            seed=1,
+        )
+
+    # Ablation notebook checks
+    nb_path = repo_root / "notebooks" / "run_ms_phase2_ablations_kaggle.ipynb"
+    nb_raw = nb_path.read_text(encoding="utf-8")
+    assert nb_raw.isascii()
+    nb_obj = json.loads(nb_raw)
+    assert nb_obj["nbformat"] == 4 and nb_obj["nbformat_minor"] == 5
+    cells = nb_obj["cells"]
+    assert all(isinstance(c.get("id"), str) and c["id"] for c in cells)
+    assert len({c["id"] for c in cells}) == len(cells)
+    for token in (
+        "GSE163005_annotation_patients.csv.gz",
+        "--predictions-jsonl",
+        "--save-lfc-npz",
+        "gse163005_patient_bootstrap.py",
+        "--temperature",
+        "0.0",
+        "--seed",
+        "greedy_fp32",
+        "stage1_panelb_gse163005_saved.jsonl",
+    ):
+        assert token in nb_raw

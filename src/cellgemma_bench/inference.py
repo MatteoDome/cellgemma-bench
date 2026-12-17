@@ -109,6 +109,7 @@ def generate_and_checkpoint_residuals(
     dtype_name: str,
     max_new_tokens: int,
     temperature: float = 0.7,
+    seed: int | None = None,
 ) -> dict[tuple[str, ...], str]:
     """Run Stage 1 inference while incrementally appending each prediction to JSONL."""
     if not pending_prompts:
@@ -136,6 +137,7 @@ def generate_and_checkpoint_residuals(
             max_new_tokens=max_new_tokens,
             load_in_4bit=load_in_4bit,
             dtype_name=dtype_name,
+            seed=seed,
             on_item=_append_ckpt,
         )
 
@@ -165,8 +167,9 @@ def build_stage1_device_map(
     load_in_4bit: bool,
     compute_dtype: Any,
     gpu_count: int,
+    num_hidden_layers: int | None = None,
 ) -> tuple[str | dict[str, int | str], bool]:
-    """Place Gemma4 Per-Layer Embeddings off GPU 0 for 4-bit FP32 runs on T4s."""
+    """Place Gemma4 Per-Layer Embeddings off GPU 0 for T4 4-bit and unquantized FP32 runs."""
     import torch
 
     if (
@@ -188,19 +191,85 @@ def build_stage1_device_map(
             "lm_head": 0,
         }
         return device_map, cpu_offload
+    if (
+        not load_in_4bit
+        and compute_dtype == torch.float32
+        and has_per_layer_embeddings
+        and gpu_count >= 2
+    ):
+        n_layers = (
+            int(num_hidden_layers)
+            if (num_hidden_layers is not None and int(num_hidden_layers) > 1)
+            else 42
+        )
+        split_idx = max(1, (n_layers * 45) // 100)
+        device_map_fp32: dict[str, int | str] = {
+            "model.embed_tokens": 0,
+            "model.embed_tokens_per_layer": "cpu",
+            "model.per_layer_model_projection": 0,
+            "model.per_layer_projection_norm": 0,
+            "model.rotary_emb": 0,
+            "model.norm": 1,
+            "lm_head": 0,
+        }
+        for layer_idx in range(n_layers):
+            device_map_fp32[f"model.layers.{layer_idx}"] = 0 if layer_idx < split_idx else 1
+        return device_map_fp32, True
     return "auto", False
 
 
+def _retarget_cpu_offload_hooks(hook: Any, cpu_device: Any) -> bool:
+    """Retarget accelerate CPU-offload hooks so lookup runs on CPU instead of staging to GPU."""
+    retargeted = False
+    if getattr(hook, "offload", False) and hasattr(hook, "execution_device"):
+        hook.execution_device = cpu_device
+        retargeted = True
+    for child in getattr(hook, "hooks", ()) or ():
+        if _retarget_cpu_offload_hooks(child, cpu_device):
+            retargeted = True
+    return retargeted
+
+
 def attach_ple_device_hook(model: Any) -> bool:
-    """Move embed_tokens_per_layer lookup output back to embed_tokens' device."""
+    """Execute offloaded embed_tokens_per_layer on CPU and move outputs to embed_tokens' device."""
+    import torch
+
     base = getattr(model, "model", None)
     ple = getattr(base, "embed_tokens_per_layer", None)
     emb = getattr(base, "embed_tokens", None)
     if ple is None or emb is None or not hasattr(ple, "weight") or not hasattr(emb, "weight"):
         return False
     target_device = emb.weight.device
-    if ple.weight.device == target_device:
+    cpu_device = torch.device("cpu")
+    hf_hook = getattr(ple, "_hf_hook", None)
+    retargeted = (
+        _retarget_cpu_offload_hooks(hf_hook, cpu_device)
+        if hf_hook is not None
+        else False
+    )
+    if retargeted:
+        for mod in ple.modules():
+            for buf_name, buf in list(mod._buffers.items()):
+                if buf is not None and buf.device.type != "meta":
+                    mod._buffers[buf_name] = buf.to(cpu_device)
+        base_buffers = getattr(base, "_buffers", None)
+        if isinstance(base_buffers, dict):
+            for buf_name, buf in list(base_buffers.items()):
+                if buf is not None and buf.device.type != "meta" and buf.device != target_device:
+                    base_buffers[buf_name] = buf.to(target_device)
+    if not retargeted and ple.weight.device == target_device:
         return False
+    if hf_hook is None and ple.weight.device != target_device and ple.weight.device.type != "meta":
+        ple_device = ple.weight.device
+
+        def _move_inputs_to_ple_device(
+            _module: Any, inputs: tuple[Any, ...]
+        ) -> tuple[Any, ...]:
+            return tuple(
+                arg.to(ple_device) if hasattr(arg, "to") else arg for arg in inputs
+            )
+
+        ple.register_forward_pre_hook(_move_inputs_to_ple_device)
 
     def _move_to_embed_device(_module: Any, _inputs: tuple[Any, ...], output: Any) -> Any:
         return output.to(target_device)
@@ -216,11 +285,12 @@ def generate_stage1_residuals[KeyT: tuple[str, ...]](
     max_new_tokens: int,
     load_in_4bit: bool = False,
     dtype_name: str = "auto",
+    seed: int | None = None,
     on_item: Callable[[KeyT, str], None] | None = None,
 ) -> dict[KeyT, str]:
     """Run CellGemma Stage 1 generation on a GPU host using transformers."""
-    if not math.isfinite(temperature) or temperature <= 0.0:
-        raise ValueError(f"temperature must be finite and positive, got {temperature}")
+    if not math.isfinite(temperature) or temperature < 0.0:
+        raise ValueError(f"temperature must be finite and non-negative, got {temperature}")
     if max_new_tokens <= 0:
         raise ValueError(f"max_new_tokens must be positive, got {max_new_tokens}")
     if not prompts_with_keys:
@@ -237,9 +307,11 @@ def generate_stage1_residuals[KeyT: tuple[str, ...]](
         getattr(config, "hidden_size_per_layer_input", 0)
         or getattr(text_cfg, "hidden_size_per_layer_input", 0)
     )
+    num_layers_raw = getattr(text_cfg, "num_hidden_layers", None)
+    num_layers = int(num_layers_raw) if isinstance(num_layers_raw, int) else None
     gpu_count = torch.cuda.device_count() if torch.cuda.is_available() else 0
     device_map, cpu_offload = build_stage1_device_map(
-        has_ple, load_in_4bit, compute_dtype, gpu_count
+        has_ple, load_in_4bit, compute_dtype, gpu_count, num_hidden_layers=num_layers
     )
 
     if load_in_4bit:
@@ -266,6 +338,9 @@ def generate_stage1_residuals[KeyT: tuple[str, ...]](
         ).eval()
 
     ple_hooked = attach_ple_device_hook(model)
+    ple_mod = getattr(getattr(model, "model", None), "embed_tokens_per_layer", None)
+    ple_hook = getattr(ple_mod, "_hf_hook", None)
+    ple_exec_device = getattr(ple_hook, "execution_device", None)
     emb_mod = model.get_input_embeddings() if hasattr(model, "get_input_embeddings") else None
     input_device = (
         emb_mod.weight.device
@@ -288,6 +363,7 @@ def generate_stage1_residuals[KeyT: tuple[str, ...]](
     print(
         f"Stage 1 HF config: model={model_id} load_in_4bit={load_in_4bit} "
         f"compute_dtype={compute_dtype} ple_hooked={ple_hooked} "
+        f"ple_exec_device={ple_exec_device} "
         f"vram=[{vram_str}] eos_ids={eos_ids} prompts={total_prompts}",
         flush=True,
     )
@@ -299,15 +375,22 @@ def generate_stage1_residuals[KeyT: tuple[str, ...]](
         inputs = tokenizer(
             wrapped, return_tensors="pt", add_special_tokens=False
         ).to(input_device)
+        if seed is not None:
+            torch.manual_seed(seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(seed)
+        gen_kwargs: dict[str, Any] = {
+            "max_new_tokens": max_new_tokens,
+            "pad_token_id": tokenizer.pad_token_id,
+            "eos_token_id": eos_ids if eos_ids else None,
+        }
+        if temperature == 0.0:
+            gen_kwargs["do_sample"] = False
+        else:
+            gen_kwargs["do_sample"] = True
+            gen_kwargs["temperature"] = temperature
         with torch.no_grad():
-            outputs = model.generate(
-                **inputs,
-                max_new_tokens=max_new_tokens,
-                do_sample=True,
-                temperature=temperature,
-                pad_token_id=tokenizer.pad_token_id,
-                eos_token_id=eos_ids if eos_ids else None,
-            )
+            outputs = model.generate(**inputs, **gen_kwargs)
         gen_tokens = int(outputs.shape[1] - inputs["input_ids"].shape[1])
         decoded = tokenizer.decode(
             outputs[0, inputs["input_ids"].shape[1] :], skip_special_tokens=True

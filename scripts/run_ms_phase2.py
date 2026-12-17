@@ -37,6 +37,7 @@ from cellgemma_bench.ms_screen import (
     PYROPTOSIS_GENES,
     TNF_AXIS_GENES,
     DrugCandidate,
+    compute_contrastive_reversal_scores,
     compute_reversal_axis,
     score_drug_reversal,
 )
@@ -1345,12 +1346,17 @@ def run_ms_screen(
     top_k: int = 20,
     cohort_info: dict[str, Any] | None = None,
     decoder_dataset: str = "tahoe",
+    temperature: float = 0.7,
+    seed: int | None = None,
+    save_lfc_npz: Path | None = None,
 ) -> pd.DataFrame:
     """Run CellGemma disease-reversal screen across MS compartments and small molecules."""
     if top_k <= 0:
         raise ValueError(f"top_k must be positive, got {top_k}")
     if max_new_tokens <= 0:
         raise ValueError(f"max_new_tokens must be positive, got {max_new_tokens}")
+    if not math.isfinite(temperature) or temperature < 0.0:
+        raise ValueError(f"temperature must be finite and non-negative, got {temperature}")
     if synthetic_smoke and run_model:
         raise ValueError("--synthetic-smoke and --run-model cannot be combined.")
     if not compartments:
@@ -1385,6 +1391,8 @@ def run_ms_screen(
         "load_in_4bit": load_in_4bit,
         "dtype": dtype_name,
         "max_new_tokens": max_new_tokens,
+        "temperature": float(temperature),
+        "seed": seed,
         "compartments": sorted(compartments.keys()),
         "drugs": [d.name for d in drugs],
     }
@@ -1446,13 +1454,19 @@ def run_ms_screen(
             load_in_4bit=load_in_4bit,
             dtype_name=dtype_name,
             max_new_tokens=max_new_tokens,
+            temperature=temperature,
+            seed=seed,
         )
         precomputed.update(generated)
 
+    neg_ctrl_names = [cand.name for cand in drugs if cand.category == "negative_control"]
     rows: list[dict[str, Any]] = []
+    lfc_export_arrays: dict[str, npt.NDArray[np.float32]] = {}
     for comp, (inflamed_expr, _) in sorted(compartments.items()):
         reversal_vec = reversals[comp]
         baseline_vec = baselines[comp]
+        comp_pred_lfcs: dict[str, npt.NDArray[np.float32]] = {}
+        comp_raw_metrics: dict[str, dict[str, Any]] = {}
         for cand in drugs:
             residual_text = precomputed[(comp, cand.name)]
             _, pred_delta = reconstruct_expression(
@@ -1462,12 +1476,39 @@ def run_ms_screen(
                 baseline=baseline_vec,
                 decoder=decoder,
             )
-            metrics = score_drug_reversal(
+            comp_pred_lfcs[cand.name] = pred_delta
+            comp_raw_metrics[cand.name] = score_drug_reversal(
                 pred_delta=pred_delta,
                 reversal_vec=reversal_vec,
                 genes=genes,
                 mean_shift_delta=mean_shift_vec,
                 top_k=top_k,
+            )
+
+        contrastive_map: dict[str, dict[str, float | None]] = {}
+        if len(neg_ctrl_names) >= 2:
+            contrastive_map = compute_contrastive_reversal_scores(
+                pred_lfcs_by_drug=comp_pred_lfcs,
+                reversal_vec=reversal_vec,
+                genes=genes,
+                negative_control_names=neg_ctrl_names,
+            )
+
+        if save_lfc_npz is not None:
+            safe_comp = comp.replace("/", "_")
+            lfc_export_arrays[f"rev_{safe_comp}"] = reversal_vec
+            lfc_export_arrays[f"lfc_{safe_comp}"] = np.vstack(
+                [comp_pred_lfcs[c.name] for c in drugs]
+            ).astype(np.float32)
+
+        for cand in drugs:
+            c_metrics = contrastive_map.get(
+                cand.name,
+                {
+                    "contrastive_reversal_pearson": None,
+                    "contrastive_reversal_cosine": None,
+                    "contrastive_complement_c1q_mean_lfc": None,
+                },
             )
             rows.append(
                 {
@@ -1477,9 +1518,20 @@ def run_ms_screen(
                     "category": cand.category,
                     "concentration": cand.concentration,
                     "mechanism_note": cand.mechanism_note,
-                    **metrics,
+                    **comp_raw_metrics[cand.name],
+                    **c_metrics,
                 }
             )
+
+    if save_lfc_npz is not None:
+        save_lfc_npz.parent.mkdir(parents=True, exist_ok=True)
+        npz_payload: dict[str, Any] = {
+            "genes": np.array(list(genes)),
+            "drugs": np.array([c.name for c in drugs]),
+            "compartments": np.array(sorted(compartments.keys())),
+            **lfc_export_arrays,
+        }
+        np.savez_compressed(save_lfc_npz, **npz_payload)
 
     summary_df = (
         pd.DataFrame(rows)
@@ -1595,6 +1647,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--max-new-tokens", type=int, default=768)
     parser.add_argument("--top-k", type=int, default=20)
+    parser.add_argument("--temperature", type=float, default=0.7)
+    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--save-lfc-npz", type=Path, default=None)
     return parser.parse_args(argv)
 
 
@@ -1772,6 +1827,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         top_k=args.top_k,
         cohort_info=cohort_info,
         decoder_dataset=args.decoder_dataset,
+        temperature=args.temperature,
+        seed=args.seed,
+        save_lfc_npz=args.save_lfc_npz,
     )
     cols = [
         "compartment",

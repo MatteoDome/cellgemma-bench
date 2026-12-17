@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -486,6 +486,46 @@ def _panel_summary(
     return float(np.mean(vals)), len(vals), vals
 
 
+def _build_gene_to_idx(genes: Sequence[str]) -> dict[str, int]:
+    gene_to_idx: dict[str, int] = {}
+    for idx, g in enumerate(genes):
+        sym = str(g).strip().upper()
+        if sym not in gene_to_idx:
+            gene_to_idx[sym] = idx
+    return gene_to_idx
+
+
+def compute_contrastive_lfc_matrix(
+    lfc_mat: npt.NDArray[np.float64],
+    neg_indices: Sequence[int],
+) -> npt.NDArray[np.float64]:
+    """Subtract negative-control centroid from each row (leave-one-out for controls)."""
+    mat = np.asarray(lfc_mat, dtype=np.float64)
+    if mat.ndim != 2 or mat.shape[0] == 0 or mat.shape[1] == 0:
+        raise ValueError(f"lfc_mat must be a non-empty 2D array, got shape {mat.shape}")
+    if not np.all(np.isfinite(mat)):
+        raise ValueError("lfc_mat must be finite")
+    uniq_negs = list(dict.fromkeys(neg_indices))
+    if len(uniq_negs) != len(neg_indices):
+        raise ValueError("neg_indices must not contain duplicates")
+    if len(uniq_negs) < 2:
+        raise ValueError(f"At least 2 negative controls required for LOO, got {len(uniq_negs)}")
+    if any(idx < 0 or idx >= mat.shape[0] for idx in uniq_negs):
+        raise IndexError(f"neg_indices out of bounds for {mat.shape[0]} rows: {uniq_negs}")
+
+    neg_sum = np.sum(mat[uniq_negs], axis=0)
+    neg_set = set(uniq_negs)
+    n_neg = len(uniq_negs)
+    out = np.empty_like(mat, dtype=np.float64)
+    for row_idx in range(mat.shape[0]):
+        if row_idx in neg_set:
+            centroid = (neg_sum - mat[row_idx]) / float(n_neg - 1)
+        else:
+            centroid = neg_sum / float(n_neg)
+        out[row_idx] = mat[row_idx] - centroid
+    return out
+
+
 def score_drug_reversal(
     pred_delta: npt.NDArray[np.float32],
     reversal_vec: npt.NDArray[np.float32],
@@ -529,11 +569,7 @@ def score_drug_reversal(
     mean_shift_pearson = pearson_delta(mean_arr, rev_arr)
     deg = top_k_deg_metrics(pred_arr, rev_arr, k=top_k)
 
-    gene_to_idx: dict[str, int] = {}
-    for idx, g in enumerate(genes):
-        sym = str(g).strip().upper()
-        if sym not in gene_to_idx:
-            gene_to_idx[sym] = idx
+    gene_to_idx = _build_gene_to_idx(genes)
     pyro_mean, pyro_n, pyro_vals = _panel_summary(pred_arr, gene_to_idx, PYROPTOSIS_GENES)
     tnf_mean, tnf_n, _ = _panel_summary(pred_arr, gene_to_idx, TNF_AXIS_GENES)
     homeo_mean, homeo_n, _ = _panel_summary(pred_arr, gene_to_idx, HOMEOSTATIC_MICROGLIA_GENES)
@@ -572,3 +608,74 @@ def score_drug_reversal(
         "complement_c1q_mean_lfc": c1q_mean,
         "complement_c1q_n_genes": c1q_n,
     }
+
+
+def compute_contrastive_reversal_scores(
+    pred_lfcs_by_drug: Mapping[str, npt.NDArray[np.float32]],
+    reversal_vec: npt.NDArray[np.float32],
+    genes: Sequence[str],
+    negative_control_names: Sequence[str],
+) -> dict[str, dict[str, float | None]]:
+    """Score drugs on negative-control-subtracted LFCs (leave-one-out for controls)."""
+    if not pred_lfcs_by_drug:
+        raise ValueError("pred_lfcs_by_drug must be non-empty")
+    neg_names = list(dict.fromkeys(negative_control_names))
+    if len(neg_names) != len(negative_control_names):
+        raise ValueError("negative_control_names must not contain duplicates")
+    if len(neg_names) < 2:
+        raise ValueError(
+            f"At least 2 negative controls required for LOO calibration, got {len(neg_names)}"
+        )
+    missing_negs = [n for n in neg_names if n not in pred_lfcs_by_drug]
+    if missing_negs:
+        raise KeyError(f"Negative controls missing from pred_lfcs_by_drug: {missing_negs}")
+
+    rev_arr = np.asarray(reversal_vec, dtype=np.float32)
+    if rev_arr.ndim != 1 or rev_arr.size != len(genes):
+        raise ValueError(
+            f"reversal_vec must be 1D with length {len(genes)}, got shape {rev_arr.shape}"
+        )
+    if not np.all(np.isfinite(rev_arr)):
+        raise ValueError("reversal_vec must be finite")
+    rev64 = rev_arr.astype(np.float64)
+    norm_rev = float(np.linalg.norm(rev64))
+    if norm_rev == 0.0:
+        raise ValueError("reversal_vec must have non-zero L2 norm")
+
+    drug_names = list(pred_lfcs_by_drug.keys())
+    rows: list[npt.NDArray[np.float64]] = []
+    for drug_name in drug_names:
+        arr = np.asarray(pred_lfcs_by_drug[drug_name], dtype=np.float64)
+        if arr.ndim != 1 or arr.size != len(genes):
+            raise ValueError(
+                f"Prediction LFC for {drug_name!r} must be 1D with length {len(genes)}, "
+                f"got shape {arr.shape}"
+            )
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(f"Prediction LFC for {drug_name!r} must be finite")
+        rows.append(arr)
+
+    gene_to_idx = _build_gene_to_idx(genes)
+    c1q_indices = [gene_to_idx[g] for g in COMPLEMENT_C1Q_GENES if g in gene_to_idx]
+
+    name_to_row = {name: i for i, name in enumerate(drug_names)}
+    neg_indices = [name_to_row[n] for n in neg_names]
+    contrastive_mat = compute_contrastive_lfc_matrix(np.vstack(rows), neg_indices)
+
+    results: dict[str, dict[str, float | None]] = {}
+    for row_idx, drug_name in enumerate(drug_names):
+        contrastive = contrastive_mat[row_idx]
+        norm_c = float(np.linalg.norm(contrastive))
+        if norm_c == 0.0:
+            c_pearson = float("nan")
+            c_cosine = float("nan")
+        else:
+            c_pearson = pearson_delta(contrastive.astype(np.float32), rev_arr)
+            c_cosine = float(np.dot(contrastive, rev64) / (norm_c * norm_rev))
+        c_c1q_mean = float(np.mean(contrastive[c1q_indices])) if c1q_indices else None
+        results[drug_name] = {
+            "contrastive_reversal_pearson": c_pearson,
+            "contrastive_reversal_cosine": c_cosine,
+            "contrastive_complement_c1q_mean_lfc": c_c1q_mean,
+        }
+    return results

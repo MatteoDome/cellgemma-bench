@@ -365,3 +365,49 @@ Conclusion: In `GSE163005`, zero-shot `google/cellgemma-e4b` fails the negative-
 | `CD8` | 24 | Temsirolimus | frontier (`mtor_rapalog`) | -0.1295 | -0.0709 | +0.0124 | False | False |
 | `CD8` | 25 | Minocycline | anchor (`neuroimmune_repurposing`) | -0.1300 | -0.0714 | +0.0524 | False | False |
 | `CD8` | 26 | Atenolol | `negative_control` | -0.1520 | -0.0934 | +0.0721 | False | False |
+
+---
+
+## 4. Stage 6-7: Precision (`float32` vs. `4-bit`), Contrastive Calibration, Donor Bootstrap, and Full `26`-Drug `4`-Seed Ablations (`GSE163005`, `180` GPU Evals)
+
+1. **LOO Contrastive Negative-Control Calibration (`contrastive_52`, CPU rescoring on all `52` Stage 5 LFCs):**
+   - Test drugs subtract the full `5`-drug negative-control LFC centroid; negative controls subtract the `4`-drug leave-one-out centroid (`compute_contrastive_reversal_scores`).
+   - `mono1`: `AUC = 0.4190` (`U = 44.0`, two-sided `p = 0.6134`); top ranked were `Masitinib` (`+0.0912`), `Caffeine` (`+0.0628`, `#2`), `Metformin` (`+0.0609`), and `Sulforaphane` (`+0.0466`).
+   - `CD8`: `AUC = 0.6857` (`U = 72.0`, two-sided `p = 0.2242`), flipping top candidates positive (`Sirolimus` `+0.1073` `#1`, `Remibrutinib` `+0.1071`, `Torin 1` `+0.1008`, `Deucravacitinib` `+0.1004`, `Sulforaphane` `+0.0999`, `Ruxolitinib` `+0.0934`), above `Caffeine` (`+0.0523`) and `Acetaminophen` (`-0.0328`).
+2. **Stratified Patient-Level Bootstraps (`patient_bootstrap.json` & `patient_bootstrap_4seed.json`, `1,000` resamples across `9` MS vs. `9` IIH patients):**
+   - **Stage 5 (`1`-seed) `mono1`** (`2,359` MS [`12` to `1,788`/p], `2,750` IIH [`1` to `676`/p]): raw `AUC = 0.438` (`95% CI 0.352-0.590`), contrastive `AUC = 0.438` (`95% CI 0.352-0.590`); `0/26` drugs cleared zero (`95%` CI). `Caffeine` beat `MMF` in `83.9%` raw (`84.2%` contr), `Minocycline` in `87.6%` (`84.7%`), `Metformin` in `28.1%` (`51.6%`), and `Sirolimus` in `87.1%` (`86.3%`).
+   - **Stage 5 (`1`-seed) `CD8`** (`5,730` MS [`307` to `1,605`/p], `4,926` IIH [`90` to `2,474`/p]): raw `AUC = 0.657` (`95% CI 0.486-0.810`), contrastive `AUC = 0.638` (`95% CI 0.476-0.752`). Six test drugs (`Remibrutinib` `[+0.0156, +0.1234]`, `Torin 1` `[+0.0142, +0.1191]`, `Deucravacitinib` `[+0.0007, +0.1318]`, `Ruxolitinib` `[+0.0130, +0.1214]`, `Pexidartinib` `[+0.0134, +0.0684]`, `Monomethyl fumarate` `[+0.0180, +0.0568]`) plus `Caffeine` (`[+0.0211, +0.0590]`) cleared zero (`95%` contrastive CI). Raw `Caffeine` beat `MMF` in `2.6%` and `Sirolimus` in `24.3%`; contrastive `Caffeine` beat `MMF` in `63.6%`, `Metformin` in `99.2%`, `Minocycline` in `89.1%`, and `Sirolimus` in `17.6%`.
+   - **`4`-Seed LFC-Averaged Ensemble (`ensemble_4seed` -> `patient_bootstrap_4seed.json`, `n=26`):**
+     - `mono1`: point `raw AUC = 0.5238` (`p = 0.8998`), point `contr AUC = 0.5048` (`p = 1.0000`); donor boot `raw AUC = 0.543` (`[0.371, 0.686]`), `contr AUC = 0.543` (`[0.352, 0.695]`); `0/26` drugs cleared zero (`95%` CI). Top contrastive: `Metformin` (`+0.1067`, `[-0.0560, +0.1525]`), `Torin 1` (`+0.1041`, `[-0.0534, +0.1895]`), `MMF` (`+0.0794`, `[-0.0706, +0.1113]`), `Masitinib` (`+0.0641`), `Everolimus` (`+0.0638`), `Caffeine` (`+0.0448`). Contrastive `Caffeine` beat `MMF` `25.4%`, `Minocycline` `71.1%`, `Metformin` `15.6%`, `Sirolimus` `79.1%`.
+     - `CD8`: point `raw AUC = 0.6000` (`p = 0.5270`), point `contr AUC = 0.6286` (`p = 0.4095`); donor boot `raw AUC = 0.581` (`[0.476, 0.648]`), `contr AUC = 0.600` (`[0.505, 0.686]`). Sole drug clearing zero (`95%` contrastive CI): `Torin 1` (`+0.1133`, `[+0.0203, +0.1427]`), ahead of `Masitinib` (`+0.1120`, `[-0.0104, +0.1546]`), `Fenebrutinib` (`+0.1111`), and `Omeprazole [NC]` (`+0.0984`). Contrastive `Caffeine` beat `MMF` `49.9%`, `Metformin` `97.3%`, `Minocycline` `73.4%`, `Sirolimus` `17.5%`.
+3. **Unquantized Full `float32` vs. `4-bit` NF4 Greedy (`T = 0.0`, `11` Core `mono1` + `CD8` `Sirolimus`, `24` GPU Evals):**
+   - Moving `Gemma4TextScaledWordEmbedding`'s non-persistent `embed_scale` buffer to CPU alongside offloaded `embed_tokens_per_layer` (`ple_exec_device=cpu`, `vram=[gpu0=9.86GB gpu1=8.92GB]`) enabled clean full-`float32` execution on `2x T4`.
+   - Full `float32` yielded `mono1` `raw AUC = 0.5000` (`p = 1.0000`), `contr AUC = 0.5667` (`p = 0.7922`), ranking negative controls `Caffeine` `#1` (`+0.1582` raw / `+0.1278` contr) and `Atenolol` `#3` (`+0.1129` / `+0.1030`), with `CD8` `Sirolimus` at `-0.0545` (vs. `4-bit` `-0.0521`). Greedy `FP32` vs. `4-bit` rankings diverged (`Pearson r = -0.2837`, `Spearman rho = -0.0727` raw; `r = -0.4179`, `rho = -0.1455` contr) due to C1q token-branch flips (`Caffeine` `-0.5365` in `FP32` vs. `-0.1759` in `4-bit`; `Acetaminophen` `0.0000` in `FP32` vs. `-0.5374` in `4-bit`).
+
+| Drug (`mono1`, `n=11`) | Category | `FP32` Raw (`T=0`) | `4-bit` Raw (`T=0`) | `FP32` Contr | `4-bit` Contr | `FP32` C1Q | `4-bit` C1Q |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Caffeine | `negative_control` | +0.1582 | +0.0867 | +0.1278 | +0.0215 | -0.5365 | -0.1759 |
+| Metformin | `neuroimmune_repurposing` | +0.1469 | +0.0836 | +0.1208 | -0.0129 | 0.0000 | -0.5357 |
+| Atenolol | `negative_control` | +0.1129 | -0.0135 | +0.1030 | -0.1526 | -0.5376 | 0.0000 |
+| Sulforaphane | `nrf2_activator` | +0.0540 | +0.0910 | +0.0004 | +0.0236 | -0.5328 | -0.1810 |
+| Monomethyl fumarate | `approved_ms` | +0.0392 | +0.0760 | -0.0224 | -0.0014 | -0.5336 | -0.3541 |
+| Aspirin | `negative_control` | +0.0361 | +0.1173 | -0.0408 | +0.0690 | +0.2669 | -0.1785 |
+| Masitinib | `progressive_ms_frontier` | +0.0296 | +0.1303 | -0.0273 | +0.0662 | 0.0000 | -0.5360 |
+| Minocycline | `neuroimmune_repurposing` | +0.0287 | +0.0532 | -0.0292 | -0.0325 | 0.0000 | -0.1280 |
+| Omeprazole | `negative_control` | -0.0033 | +0.0563 | -0.0735 | -0.0347 | -0.5335 | -0.1614 |
+| Sirolimus | `neuroimmune_repurposing` | -0.0150 | +0.0396 | -0.0785 | -0.0489 | -0.1968 | -0.3280 |
+| Acetaminophen | `negative_control` | -0.0368 | +0.1565 | -0.1354 | +0.0977 | 0.0000 | -0.5374 |
+
+4. **Full `26`-Drug `4`-Seed Sampling (`Stage 5` + `seed_101_full`, `seed_202_full`, `seed_303_full`, `120` New Prompts -> `501` Total GPU Evals):**
+   - Expanding from the initial `n = 11` core slice (`4`-seed score-avg `AUC = 0.7000` raw / `0.7667` contr, `p = 0.1775`) to all `26` compounds across both compartments showed weak single-seed rank consistency (`mono1` mean pairwise `rho = 0.3305` raw [`0.1118` to `0.5350`] / `0.2859` contr; `CD8` mean `rho = 0.1054` raw [`-0.0899` to `+0.3880`] / `0.0027` contr) and null `mono1` `4`-seed separation.
+
+| Run (`n=26` Full Panel) | `mono1` `#1` Raw (`r`) | `mono1` Raw `AUC` (`p`) | `mono1` Contr `AUC` (`p`) | `CD8` `#1` Contr (`r`) | `CD8` Raw `AUC` (`p`) | `CD8` Contr `AUC` (`p`) |
+| :--- | :--- | ---: | ---: | :--- | ---: | ---: |
+| `Stage 5` (`T=0.7`) | `Masitinib` (`+0.1647`) | `0.4476` (`0.7526`) | `0.4190` (`0.6134`) | `Sirolimus` (`+0.1073`) | `0.7524` (`0.0913`) | `0.6857` (`0.2242`) |
+| `seed_101_full` (`T=0.7`) | `Torin 1` (`+0.1729`) | `0.4667` (`0.8501`) | `0.5143` (`0.9498`) | `Torin 1` (`+0.1317`) | `0.5810` (`0.6134`) | `0.5333` (`0.8501`) |
+| `seed_202_full` (`T=0.7`) | `Remibrutinib` (`+0.1575`) | `0.4952` (`1.0000`) | `0.4667` (`0.8501`) | `Caffeine` (`+0.0770`) | `0.3905` (`0.4861`) | `0.3238` (`0.2503`) |
+| `seed_303_full` (`T=0.7`) | `Pexidartinib` (`+0.1628`) | `0.6571` (`0.3083`) | `0.6286` (`0.4095`) | `Atenolol` (`+0.1387`) | `0.6381` (`0.3739`) | `0.6286` (`0.4095`) |
+| `4`-Seed Score-Avg (`T=0.7`) | `Torin 1` (`+0.1424`) | `0.4762` (`0.8998`) | `0.5143` (`0.9498`) | `Torin 1` (`+0.0792`) | `0.6190` (`0.4469`) | `0.6286` (`0.4095`) |
+| `4`-Seed LFC Ensemble | `Torin 1` (`+0.1658`) | `0.5238` (`0.8998`) | `0.5048` (`1.0000`) | `Torin 1` (`+0.1133`) | `0.6000` (`0.5270`) | `0.6286` (`0.4095`) |
+
+Diagnostic figures generated by [scripts/make_figures.py](../scripts/make_figures.py): [fig1_phase1_cytokines.png](figures/fig1_phase1_cytokines.png), [fig2_gse163005_raw_vs_contrastive.png](figures/fig2_gse163005_raw_vs_contrastive.png), [fig3_decoding_and_seed_stability.png](figures/fig3_decoding_and_seed_stability.png), and [fig4_pathway_complement_c1q.png](figures/fig4_pathway_complement_c1q.png).
