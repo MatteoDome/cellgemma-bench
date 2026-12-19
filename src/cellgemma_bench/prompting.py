@@ -16,6 +16,55 @@ PREAMBLE: Final[str] = (
     "to the true final expression."
 )
 
+VALID_PROMPT_ABLATIONS: Final[tuple[str, ...]] = (
+    "full",
+    "smiles_only",
+    "swapped_smiles",
+)
+
+
+def ablate_drug_prompt_inputs(
+    drugs: Sequence[tuple[str, str]],
+    mode: str,
+) -> dict[str, tuple[str, str]]:
+    """Return {original_name: (prompt_name, prompt_smiles)} for a drug prompt ablation mode."""
+    if mode not in VALID_PROMPT_ABLATIONS:
+        raise ValueError(
+            f"Unknown prompt ablation mode {mode!r}; expected one of {VALID_PROMPT_ABLATIONS}"
+        )
+    if not drugs:
+        raise ValueError("drugs must be non-empty")
+
+    names = [str(name).strip() for name, _ in drugs]
+    smiles_list = [str(smiles).strip() for _, smiles in drugs]
+    if any(not n for n in names) or any(not s for s in smiles_list):
+        raise ValueError("All drug names and SMILES strings must be non-empty")
+    if len(set(names)) != len(names):
+        raise ValueError("Drug names must be unique for prompt ablation mapping")
+
+    if mode == "full":
+        return {n: (n, s) for n, s in zip(names, smiles_list, strict=True)}
+
+    if mode == "smiles_only":
+        return {
+            n: (f"Compound_{idx:02d}", s)
+            for idx, (n, s) in enumerate(zip(names, smiles_list, strict=True), start=1)
+        }
+
+    # mode == "swapped_smiles"
+    n_drugs = len(drugs)
+    if n_drugs < 2:
+        raise ValueError("swapped_smiles ablation requires at least 2 drugs")
+    mapped: dict[str, tuple[str, str]] = {}
+    for idx, (orig_name, orig_smiles) in enumerate(zip(names, smiles_list, strict=True)):
+        swapped = smiles_list[(idx + 1) % n_drugs]
+        if swapped == orig_smiles:
+            raise ValueError(
+                f"swapped_smiles collided with identical SMILES for {orig_name!r}"
+            )
+        mapped[orig_name] = (orig_name, swapped)
+    return mapped
+
 
 def top_genes(values: npt.NDArray[np.float32], genes: Sequence[str], k: int = 1000) -> str:
     """Format top-k strictly positive expressed genes, highest first, deterministically."""

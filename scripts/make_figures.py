@@ -764,6 +764,355 @@ def make_fig4_complement_c1q(outputs_dir: Path, figures_dir: Path) -> tuple[Path
     return _save_fig(fig, figures_dir, "fig4_pathway_complement_c1q")
 
 
+def make_fig5_cohorts_and_l1000(
+    outputs_dir: Path, figures_dir: Path
+) -> tuple[Path, Path]:
+    """Plot 3-cohort specificity comparison (347 donors/samples) vs wet-lab LINCS L1000."""
+    up = _load_json(outputs_dir / "upgrades" / "upgrades_summary.json")
+    cohorts = up["cohorts"]
+
+    label_map = {
+        ("GSE163005_MS_CSF", "mono1"): "MS CSF (n=18d)\nmono1 (5.1k cells)",
+        ("GSE163005_MS_CSF", "CD8"): "MS CSF (n=18d)\nCD8 (10.7k cells)",
+        ("GSE179427_MS_Brain", "brain_lesion_macrophage"): "MS Brain (n=37s)\nLesion Macrophage",
+        ("GSE179427_MS_Brain", "brain_nawm_macrophage"): "MS Brain (n=57s)\nNAWM Macrophage",
+        (
+            "GSE174188_SLE_Blood",
+            "classical monocyte",
+        ): "SLE Blood (n=261d)\nClass. Monocyte (307k cells)",
+        (
+            "GSE174188_SLE_Blood",
+            "CD8-positive, alpha-beta T cell",
+        ): "SLE Blood (n=261d)\nCD8 T Cell (249k cells)",
+    }
+    order = list(label_map.keys())
+    by_key = {(c["cohort"], c["compartment"]): c for c in cohorts}
+    ordered_rows = [by_key[k] for k in order]
+    labels = [label_map[k] for k in order]
+
+    fig, (ax1, ax2) = plt.subplots(
+        1,
+        2,
+        figsize=(13.0, 5.2),
+        gridspec_kw={"width_ratios": [1.32, 1.0]},
+        constrained_layout=True,
+    )
+
+    y_pos = np.arange(len(ordered_rows))[::-1]
+    for yi, row in zip(y_pos, ordered_rows, strict=True):
+        c_boot = row["contrastive_auc_boot"]
+        r_boot = row["raw_auc_boot"]
+        c_med = float(c_boot["median"])
+        c_lo = float(c_boot["ci95_low"])
+        c_hi = float(c_boot["ci95_high"])
+        r_med = float(r_boot["median"])
+        lincs_auc = float(row["lincs_l1000_auc"])
+
+        ax1.errorbar(
+            c_med,
+            yi + 0.14,
+            xerr=[[c_med - c_lo], [c_hi - c_med]],
+            fmt="o",
+            color=COL_BLUE,
+            ecolor=COL_BLUE,
+            elinewidth=1.8,
+            capsize=3.5,
+            markersize=7.0,
+            zorder=4,
+        )
+        ax1.plot(
+            r_med,
+            yi - 0.02,
+            marker="D",
+            color=COL_GREY,
+            markersize=5.2,
+            linestyle="None",
+            zorder=3,
+        )
+        ax1.plot(
+            lincs_auc,
+            yi - 0.18,
+            marker="s",
+            color=COL_ORANGE,
+            markersize=6.2,
+            linestyle="None",
+            zorder=4,
+        )
+        ax1.text(
+            max(c_hi, lincs_auc, r_med) + 0.022,
+            yi + 0.02,
+            f"CG={c_med:.3f} [{c_lo:.2f},{c_hi:.2f}] | L1000={lincs_auc:.3f}",
+            va="center",
+            ha="left",
+            fontsize=7.6,
+            color=COL_DARK,
+        )
+
+    ax1.axvline(0.5, color="#374151", linestyle="--", linewidth=1.0, label="Chance (AUC = 0.50)")
+    ax1.set_yticks(y_pos)
+    ax1.set_yticklabels(labels, fontsize=8.4)
+    ax1.set_xlim(0.12, 1.12)
+    ax1.set_ylim(-1.65, len(ordered_rows) - 0.35)
+    ax1.set_xlabel("Mann-Whitney Drug Selectivity AUC (Active vs. 5 Negative Controls)")
+    ax1.set_title("A. Specificity Across 3 Human Cohorts (347 Donors/Samples)")
+    ax1.grid(axis="x", alpha=0.25)
+    ax1.legend(
+        handles=[
+            Line2D(
+                [0],
+                [0],
+                marker="o",
+                color=COL_BLUE,
+                markersize=6.5,
+                linewidth=1.6,
+                label="CellGemma Contrastive (boot 95% CI)",
+            ),
+            Line2D(
+                [0],
+                [0],
+                marker="D",
+                color="w",
+                markerfacecolor=COL_GREY,
+                markersize=5.8,
+                label="CellGemma Raw (boot median)",
+            ),
+            Line2D(
+                [0],
+                [0],
+                marker="s",
+                color="w",
+                markerfacecolor=COL_ORANGE,
+                markersize=6.0,
+                label="Wet-Lab LINCS L1000 (18 drugs)",
+            ),
+            Line2D(
+                [0],
+                [0],
+                color="#374151",
+                linestyle="--",
+                linewidth=1.0,
+                label="Random chance (0.50)",
+            ),
+        ],
+        frameon=True,
+        facecolor="#F9FAFB",
+        edgecolor="#E5E7EB",
+        loc="lower center",
+        ncol=2,
+        fontsize=7.6,
+    )
+
+    rhos = [float(r["cellgemma_contr_vs_lincs_spearman"]["rho"]) for r in ordered_rows]
+    caff_cg = [int(r["caffeine_contr_rank"]) for r in ordered_rows]
+    caff_lincs = [int(r["lincs_l1000_caffeine_rank"]) for r in ordered_rows]
+    bar_cols = [COL_BLUE if v >= 0 else COL_ORANGE for v in rhos]
+    ax2.barh(y_pos, rhos, color=bar_cols, height=0.52, alpha=0.88)
+    ax2.axvline(0.0, color="#111827", linewidth=0.9)
+    for yi, rho, cg_r, l_r in zip(y_pos, rhos, caff_cg, caff_lincs, strict=True):
+        x_txt = rho + 0.02 if rho >= 0 else rho - 0.02
+        ha = "left" if rho >= 0 else "right"
+        ax2.text(
+            x_txt,
+            yi + 0.12,
+            f"rho={rho:+.2f}",
+            va="center",
+            ha=ha,
+            fontsize=8.0,
+            fontweight="bold",
+            color=COL_DARK,
+        )
+        ax2.text(
+            0.03 if rho < 0 else -0.03,
+            yi - 0.18,
+            f"Caffeine rank: CG #{cg_r}/26 | L1000 #{l_r}/18",
+            va="center",
+            ha="left" if rho < 0 else "right",
+            fontsize=7.3,
+            color="#374151",
+        )
+
+    ax2.set_yticks(y_pos)
+    ax2.set_yticklabels(["" for _ in ordered_rows])
+    ax2.set_xlim(-0.56, 0.56)
+    ax2.set_ylim(-1.65, len(ordered_rows) - 0.35)
+    ax2.set_xlabel("Spearman rho (CellGemma Contrastive vs. Wet-Lab LINCS L1000)")
+    ax2.set_title("B. Agreement with Experimental L1000 & Caffeine Ranks")
+    ax2.grid(axis="x", alpha=0.25)
+
+    return _save_fig(fig, figures_dir, "fig5_cohorts_and_l1000")
+
+
+def make_fig6_prompt_ablation_and_decoders(
+    outputs_dir: Path, figures_dir: Path
+) -> tuple[Path, Path]:
+    """Plot prompt ablation (name vs SMILES) and cross-decoder comparison on GSE163005 mono1."""
+    up = _load_json(outputs_dir / "upgrades" / "upgrades_summary.json")
+    pa = up["prompt_ablation"]
+    cd = up["cross_decoder"]
+
+    fig, (ax1, ax2) = plt.subplots(
+        1,
+        2,
+        figsize=(12.8, 4.9),
+        gridspec_kw={"width_ratios": [1.08, 1.05]},
+        constrained_layout=True,
+    )
+
+    per_drug = pa["per_drug"]
+    categories = [
+        ("Full vs.\nSMILES-only", "cos_full_vs_smiles_only", COL_BLUE),
+        ("Swapped vs.\nSMILES donor", "cos_swapped_vs_smiles_donor", COL_GREEN),
+        ("Swapped vs.\nFull (same name)", "cos_full_vs_swapped_same_name", COL_ORANGE),
+    ]
+    x_pos = np.arange(len(categories) + 1)
+    means = [float(np.mean([r[k] for r in per_drug])) for _, k, _ in categories]
+    sems = [
+        float(np.std([r[k] for r in per_drug], ddof=1) / np.sqrt(len(per_drug)))
+        for _, k, _ in categories
+    ]
+    within_full = float(pa["condition_metrics"]["full"]["offdiag_mean_lfc_cosine"])
+    means.append(within_full)
+    bar_cols = [c for _, _, c in categories] + [COL_GREY]
+    bar_labels = [lbl for lbl, _, _ in categories] + ["Distinct drugs\nwithin Full"]
+
+    bars = ax1.bar(
+        x_pos,
+        means,
+        width=0.56,
+        color=bar_cols,
+        alpha=0.88,
+        edgecolor="white",
+    )
+    ax1.errorbar(
+        x_pos[: len(categories)],
+        means[: len(categories)],
+        yerr=sems,
+        fmt="none",
+        ecolor=COL_DARK,
+        elinewidth=1.0,
+        capsize=3.0,
+        zorder=5,
+    )
+    rng = np.random.default_rng(42)
+    for idx, (_, key, _) in enumerate(categories):
+        vals = [float(r[key]) for r in per_drug]
+        jitter = rng.uniform(-0.12, 0.12, size=len(vals))
+        ax1.scatter(
+            np.full(len(vals), idx) + jitter,
+            vals,
+            color=COL_DARK,
+            s=18,
+            alpha=0.65,
+            zorder=4,
+        )
+    for bar, m in zip(bars, means, strict=True):
+        ax1.text(
+            bar.get_x() + bar.get_width() / 2.0,
+            0.045,
+            f"{m:.3f}",
+            ha="center",
+            va="bottom",
+            fontsize=9.2,
+            fontweight="bold",
+            color="white",
+        )
+
+    ax1.axhline(0.0, color="#6B7280", linewidth=0.7)
+    ax1.set_xticks(x_pos)
+    ax1.set_xticklabels(bar_labels, fontsize=8.3)
+    ax1.set_ylim(0.0, 1.08)
+    ax1.set_ylabel("Predicted LFC Vector Cosine Similarity (n=19,061 genes)")
+    ax1.set_title("A. Prompt Ablation: SMILES Shifts Output Above Name, Template High")
+    ax1.grid(axis="y", alpha=0.25)
+    auc_f = float(pa["condition_metrics"]["full"]["raw"]["auc"])
+    auc_s = float(pa["condition_metrics"]["smiles_only"]["raw"]["auc"])
+    auc_w = float(pa["condition_metrics"]["swapped_smiles"]["raw"]["auc"])
+    rho_w = float(pa["spearman_raw_full_vs_swapped_smiles"]["rho"])
+    ax1.text(
+        0.97,
+        0.96,
+        f"Raw AUC (11 drugs):\nFull={auc_f:.3f}, SMILES-only={auc_s:.3f}, Swapped={auc_w:.3f}\n"
+        f"Rank corr (Full vs Swapped): rho={rho_w:+.3f}",
+        transform=ax1.transAxes,
+        ha="right",
+        va="top",
+        fontsize=7.6,
+        bbox={"boxstyle": "round,pad=0.32", "facecolor": "#F9FAFB", "edgecolor": "#D1D5DB"},
+    )
+
+    decoders = cd["decoders"]
+    vs_lincs = cd["vs_lincs_l1000_spearman"]
+    lincs_sub = decoders["lincs_l1000_subset"]
+    n_lincs_sub = int(lincs_sub["n_active"]) + int(lincs_sub["n_negative_control"])
+    dec_specs = [
+        (
+            f"CellGemma\ntahoe ({int(decoders['tahoe']['matched_genes']):,}g)",
+            "tahoe",
+            COL_BLUE,
+            f"rho={vs_lincs['tahoe_vs_lincs_l1000']['rho']:+.2f}",
+        ),
+        (
+            f"CellGemma\nl1000 ({int(decoders['l1000']['matched_genes']):,}g)",
+            "l1000",
+            COL_PURPLE,
+            f"rho={vs_lincs['l1000_vs_lincs_l1000']['rho']:+.2f}",
+        ),
+        (
+            f"CellGemma\nsciplex ({int(decoders['sciplex']['matched_genes']):,}g)",
+            "sciplex",
+            COL_GREEN,
+            f"rho={vs_lincs['sciplex_vs_lincs_l1000']['rho']:+.2f}",
+        ),
+        (
+            f"Wet-Lab LINCS\nL1000 ({n_lincs_sub}-drug)",
+            "lincs_l1000_subset",
+            COL_ORANGE,
+            "Reference",
+        ),
+    ]
+    dx = np.arange(len(dec_specs))
+    aucs = []
+    top1_notes = []
+    for _, key, _, note in dec_specs:
+        dobj = decoders[key]
+        if key == "lincs_l1000_subset":
+            aucs.append(float(dobj["auc"]))
+            top1_notes.append(f"Top: {dobj['top_drug']}\n(Ref)")
+        else:
+            aucs.append(float(dobj["raw"]["auc"]))
+            top1 = dobj["raw"]["top_3_drugs"][0]
+            top1_notes.append(f"#1: {top1}\nvs L1000 {note}")
+
+    dbars = ax2.bar(
+        dx,
+        aucs,
+        width=0.52,
+        color=[c for _, _, c, _ in dec_specs],
+        alpha=0.9,
+        edgecolor="white",
+    )
+    ax2.axhline(0.5, color="#374151", linestyle="--", linewidth=1.0)
+    for bar, val, note in zip(dbars, aucs, top1_notes, strict=True):
+        y_txt = max(val, 0.50) + 0.022 if abs(val - 0.50) < 0.12 else val + 0.022
+        ax2.text(
+            bar.get_x() + bar.get_width() / 2.0,
+            y_txt,
+            f"AUC={val:.3f}\n{note}",
+            ha="center",
+            va="bottom",
+            fontsize=7.4,
+            color=COL_DARK,
+        )
+    ax2.set_xticks(dx)
+    ax2.set_xticklabels([lbl for lbl, _, _, _ in dec_specs], fontsize=8.2)
+    ax2.set_ylim(0.0, 1.05)
+    ax2.set_ylabel("Mann-Whitney AUC (Active vs. 5 Negative Controls)")
+    ax2.set_title("B. Cross-Decoder & LINCS L1000 Audit (GSE163005 mono1)")
+    ax2.grid(axis="y", alpha=0.25)
+
+    return _save_fig(fig, figures_dir, "fig6_prompt_ablation_and_decoders")
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--outputs-dir", type=Path, default=Path("outputs"))
@@ -779,6 +1128,8 @@ def main() -> int:
         make_fig2_raw_vs_contrastive(args.outputs_dir, args.figures_dir),
         make_fig3_decoding_and_seeds(args.outputs_dir, args.figures_dir),
         make_fig4_complement_c1q(args.outputs_dir, args.figures_dir),
+        make_fig5_cohorts_and_l1000(args.outputs_dir, args.figures_dir),
+        make_fig6_prompt_ablation_and_decoders(args.outputs_dir, args.figures_dir),
     ]
     for png_p, pdf_p in generated:
         print(f"Generated {png_p} and {pdf_p}")

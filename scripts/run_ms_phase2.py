@@ -42,7 +42,12 @@ from cellgemma_bench.ms_screen import (
     score_drug_reversal,
 )
 from cellgemma_bench.preprocessing import pseudobulk_and_normalize
-from cellgemma_bench.prompting import build_prompt, format_drug_perturbation
+from cellgemma_bench.prompting import (
+    VALID_PROMPT_ABLATIONS,
+    ablate_drug_prompt_inputs,
+    build_prompt,
+    format_drug_perturbation,
+)
 
 MAX_LOG1P_BOUND = 30.0
 _CHECKPOINT_KEYS = ("compartment", "drug_name")
@@ -905,6 +910,31 @@ def _load_compartments_npz(
     return compartments_out, common_genes, info
 
 
+def _read_10x_barcodes_and_features(
+    barcodes_gz: Path,
+    features_gz: Path,
+) -> tuple[list[str], list[str]]:
+    """Read 10x barcodes.tsv.gz and uppercase gene symbols from features.tsv.gz."""
+    with gzip.open(barcodes_gz, "rt", encoding="utf-8") as f_bc:
+        barcodes = [line.strip() for line in f_bc.read().splitlines() if line.strip()]
+    if not barcodes or len(set(barcodes)) != len(barcodes):
+        raise ValueError(f"Empty or duplicate barcodes in {barcodes_gz}")
+
+    feature_symbols: list[str] = []
+    with gzip.open(features_gz, "rt", encoding="utf-8") as f_feat:
+        for row in csv.reader(f_feat, delimiter="\t"):
+            if not row:
+                continue
+            raw_sym = row[1].strip() if len(row) >= 2 and row[1].strip() else row[0].strip()
+            sym = raw_sym.upper()
+            if not sym:
+                raise ValueError(f"Empty gene symbol row in {features_gz}")
+            feature_symbols.append(sym)
+    if not feature_symbols:
+        raise ValueError(f"No features found in {features_gz}")
+    return barcodes, feature_symbols
+
+
 def _read_gse163005_annotations(csv_gz_path: Path, label: str) -> dict[str, str]:
     """Read two-column GSE163005 barcode annotation CSV (.csv.gz)."""
     df = pd.read_csv(csv_gz_path, dtype=str, keep_default_na=False)
@@ -1049,23 +1079,9 @@ def _load_gse163005_compartments(
         if not path.is_file():
             raise FileNotFoundError(f"Missing GSE163005 {label} file: {path}")
 
-    with gzip.open(required_files["barcodes"], "rt", encoding="utf-8") as f_bc:
-        barcodes = [line.strip() for line in f_bc.read().splitlines() if line.strip()]
-    if not barcodes or len(set(barcodes)) != len(barcodes):
-        raise ValueError(f"Empty or duplicate barcodes in {required_files['barcodes']}")
-
-    feature_symbols: list[str] = []
-    with gzip.open(required_files["features"], "rt", encoding="utf-8") as f_feat:
-        for row in csv.reader(f_feat, delimiter="\t"):
-            if not row:
-                continue
-            raw_sym = row[1].strip() if len(row) >= 2 and row[1].strip() else row[0].strip()
-            sym = raw_sym.upper()
-            if not sym:
-                raise ValueError(f"Empty gene symbol row in {required_files['features']}")
-            feature_symbols.append(sym)
-    if not feature_symbols:
-        raise ValueError(f"No features found in {required_files['features']}")
+    barcodes, feature_symbols = _read_10x_barcodes_and_features(
+        required_files["barcodes"], required_files["features"]
+    )
 
     ordered_decoder = _dedup_upper_genes(protein_coding_genes)
     feature_sym_set = set(feature_symbols)
@@ -1349,6 +1365,7 @@ def run_ms_screen(
     temperature: float = 0.7,
     seed: int | None = None,
     save_lfc_npz: Path | None = None,
+    prompt_ablation: str = "full",
 ) -> pd.DataFrame:
     """Run CellGemma disease-reversal screen across MS compartments and small molecules."""
     if top_k <= 0:
@@ -1363,6 +1380,16 @@ def run_ms_screen(
         raise ValueError("compartments must be non-empty.")
     if not drugs:
         raise ValueError("drugs must be non-empty.")
+    if save_lfc_npz is not None:
+        safe_comps = [comp.replace("/", "_") for comp in sorted(compartments.keys())]
+        if len(set(safe_comps)) != len(safe_comps):
+            raise ValueError(
+                "Compartment names collide after '/' -> '_' sanitization: "
+                f"{sorted(compartments.keys())}"
+            )
+    ablated_inputs = ablate_drug_prompt_inputs(
+        [(c.name, c.smiles) for c in drugs], mode=prompt_ablation
+    )
 
     upper_means = {str(k).strip().upper(): float(v) for k, v in mean_deltas.items()}
     missing_genes = [
@@ -1396,6 +1423,8 @@ def run_ms_screen(
         "compartments": sorted(compartments.keys()),
         "drugs": [d.name for d in drugs],
     }
+    if prompt_ablation != "full":
+        run_signature["prompt_ablation"] = prompt_ablation
 
     checkpoint_path = output_dir / "stage1_drug_predictions.jsonl"
     precomputed: dict[tuple[str, ...], str] = {}
@@ -1434,8 +1463,9 @@ def run_ms_screen(
                     cand, reversal_vec, mean_shift_vec, genes
                 )
             elif run_model:
+                prompt_name, prompt_smiles = ablated_inputs[cand.name]
                 pert_text = format_drug_perturbation(
-                    cand.name, cand.smiles, cand.concentration
+                    prompt_name, prompt_smiles, cand.concentration
                 )
                 prompt = build_prompt(pert_text, genes, inflamed_expr, baseline_vec)
                 pending_prompts.append((key, prompt))
@@ -1540,13 +1570,15 @@ def run_ms_screen(
     )
     summary_df.to_csv(output_dir / "ms_drug_screen_summary.csv", index=False)
 
+    cohort_info_out = dict(cohort_info or {})
+    cohort_info_out["prompt_ablation"] = prompt_ablation
     payload: dict[str, Any] = {
         "evidence_level": "computational_hypothesis_only",
         "calibration_note": (
             "Pair with Phase 1 GSE327907 benchmarks; CellGemma excels on canonical pathway "
             "effectors (e.g., IFNa) and can underperform linear baselines on complex stimuli."
         ),
-        "cohort_info": cohort_info or {},
+        "cohort_info": cohort_info_out,
         "rows": summary_df.to_dict(orient="records"),
     }
     (output_dir / "ms_drug_screen_results.json").write_text(
@@ -1650,6 +1682,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--temperature", type=float, default=0.7)
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--save-lfc-npz", type=Path, default=None)
+    parser.add_argument(
+        "--prompt-ablation",
+        type=str,
+        choices=VALID_PROMPT_ABLATIONS,
+        default="full",
+        help="Prompt perturbation ablation mode (full, smiles_only, swapped_smiles).",
+    )
     return parser.parse_args(argv)
 
 
@@ -1830,6 +1869,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         temperature=args.temperature,
         seed=args.seed,
         save_lfc_npz=args.save_lfc_npz,
+        prompt_ablation=args.prompt_ablation,
     )
     cols = [
         "compartment",

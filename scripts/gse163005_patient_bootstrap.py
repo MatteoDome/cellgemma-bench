@@ -4,8 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
-import gzip
 import json
 import sys
 from collections.abc import Mapping, Sequence
@@ -41,6 +39,7 @@ def _load_patient_group_counts(
     from run_ms_phase2 import (
         _accumulate_gse163005_mtx,
         _dedup_upper_genes,
+        _read_10x_barcodes_and_features,
         _read_gse163005_annotations,
     )
 
@@ -56,23 +55,9 @@ def _load_patient_group_counts(
         if not path.is_file():
             raise FileNotFoundError(f"Missing GSE163005 {label} file: {path}")
 
-    with gzip.open(required["barcodes"], "rt", encoding="utf-8") as f_bc:
-        barcodes = [line.strip() for line in f_bc.read().splitlines() if line.strip()]
-    if not barcodes or len(set(barcodes)) != len(barcodes):
-        raise ValueError(f"Empty or duplicate barcodes in {required['barcodes']}")
-
-    feature_symbols: list[str] = []
-    with gzip.open(required["features"], "rt", encoding="utf-8") as f_feat:
-        for row in csv.reader(f_feat, delimiter="\t"):
-            if not row:
-                continue
-            raw_sym = row[1].strip() if len(row) >= 2 and row[1].strip() else row[0].strip()
-            sym = raw_sym.upper()
-            if not sym:
-                raise ValueError(f"Empty gene symbol row in {required['features']}")
-            feature_symbols.append(sym)
-    if not feature_symbols:
-        raise ValueError(f"Empty features file: {required['features']}")
+    barcodes, feature_symbols = _read_10x_barcodes_and_features(
+        required["barcodes"], required["features"]
+    )
 
     ordered_genes = _dedup_upper_genes(genes)
     if len(ordered_genes) != len(genes):
@@ -158,17 +143,161 @@ def _fast_pearson_matrix(
     return out
 
 
-def run_patient_bootstrap(
-    gse_dir: Path,
+def _load_donor_counts_npz(
+    npz_path: Path,
+    genes: Sequence[str],
+    allowed_compartments: Sequence[str],
+) -> tuple[
+    list[tuple[str, str, str, int]],
+    npt.NDArray[np.float64],
+]:
+    """Load pre-aggregated per-(compartment, state, donor) raw counts from a .npz archive."""
+    required = (
+        "genes",
+        "group_compartments",
+        "group_states",
+        "group_donors",
+        "group_cell_counts",
+        "group_raw_counts",
+    )
+    with np.load(npz_path, allow_pickle=False) as archive:
+        missing = [k for k in required if k not in archive.files]
+        if missing:
+            raise KeyError(f"Donor counts NPZ {npz_path} missing required keys: {missing}")
+        raw_genes = [str(g).strip().upper() for g in archive["genes"].tolist()]
+        grp_comps = [str(c).strip() for c in archive["group_compartments"].tolist()]
+        grp_states = [str(s).strip() for s in archive["group_states"].tolist()]
+        grp_donors = [str(d).strip() for d in archive["group_donors"].tolist()]
+        grp_cells = [int(n) for n in archive["group_cell_counts"].tolist()]
+        raw_counts = np.asarray(archive["group_raw_counts"], dtype=np.float64)
+
+    n_groups = len(grp_comps)
+    if not (
+        len(grp_states) == n_groups
+        and len(grp_donors) == n_groups
+        and len(grp_cells) == n_groups
+        and raw_counts.shape == (n_groups, len(raw_genes))
+    ):
+        raise ValueError(
+            f"Shape mismatch in {npz_path}: groups={n_groups}, counts={raw_counts.shape}"
+        )
+    if not np.all(np.isfinite(raw_counts)) or np.any(raw_counts < 0.0):
+        raise ValueError(f"Donor counts in {npz_path} must be finite and non-negative")
+
+    gene_to_col = {g: idx for idx, g in enumerate(raw_genes)}
+    ordered_genes = [str(g).strip().upper() for g in genes]
+    missing_genes = [g for g in ordered_genes if g not in gene_to_col]
+    if missing_genes:
+        raise KeyError(
+            f"Genes in lfc_npz missing from {npz_path}: {missing_genes[:5]}"
+        )
+    col_idx = np.array([gene_to_col[g] for g in ordered_genes], dtype=np.int64)
+
+    allowed_set = set(allowed_compartments)
+    meta: list[tuple[str, str, str, int]] = []
+    keep_rows: list[int] = []
+    for row_idx, (comp, state, donor, n_cells) in enumerate(
+        zip(grp_comps, grp_states, grp_donors, grp_cells, strict=True)
+    ):
+        if comp not in allowed_set:
+            continue
+        if state in ("MS", "Disease"):
+            canonical_state = "MS"
+        elif state == "Control":
+            canonical_state = "Control"
+        else:
+            raise ValueError(
+                f"Unexpected state {state!r} in {npz_path}; expected MS, Disease, or Control"
+            )
+        meta.append((comp, canonical_state, donor, n_cells))
+        keep_rows.append(row_idx)
+
+    if not meta:
+        raise ValueError(
+            f"No rows matched compartments {sorted(allowed_set)} in {npz_path}"
+        )
+    filtered_counts = raw_counts[np.array(keep_rows, dtype=np.int64)][:, col_idx]
+    return meta, filtered_counts.astype(np.float64)
+
+
+def _load_gse179427_sample_counts(
+    counts_csv_gz: Path,
+    series_matrix_gz: Path,
+    hgnc_tsv: Path,
+    genes: Sequence[str],
+    allowed_compartments: Sequence[str],
+) -> tuple[
+    list[tuple[str, str, str, int]],
+    npt.NDArray[np.float64],
+]:
+    """Load GSE179427 sample-level counts structured for stratified bootstrap."""
+    scripts_dir = Path(__file__).resolve().parent
+    if str(scripts_dir) not in sys.path:
+        sys.path.insert(0, str(scripts_dir))
+    from run_ms_phase2 import COHORT2_COMPARTMENTS, _read_gse179427_counts
+
+    ordered_genes = [str(g).strip().upper() for g in genes]
+    sample_cols, sample_groups, matched_genes, counts_mat, _ = _read_gse179427_counts(
+        counts_csv_gz=counts_csv_gz,
+        series_matrix_gz=series_matrix_gz,
+        hgnc_tsv=hgnc_tsv,
+        protein_coding_genes=ordered_genes,
+    )
+    matched_to_idx = {g: idx for idx, g in enumerate(matched_genes)}
+    missing_genes = [g for g in ordered_genes if g not in matched_to_idx]
+    if missing_genes:
+        raise KeyError(
+            f"Genes in lfc_npz missing from GSE179427 counts: {missing_genes[:5]}"
+        )
+    col_idx = np.array([matched_to_idx[g] for g in ordered_genes], dtype=np.int64)
+    aligned_counts = counts_mat[:, col_idx].astype(np.float64)
+
+    allowed_set = set(allowed_compartments)
+    valid_comps = set(COHORT2_COMPARTMENTS.values())
+    unknown = allowed_set - valid_comps
+    if unknown:
+        raise ValueError(
+            f"Unknown GSE179427 compartments {sorted(unknown)}; "
+            f"available: {sorted(valid_comps)}"
+        )
+
+    meta: list[tuple[str, str, str, int]] = []
+    rows_out: list[npt.NDArray[np.float64]] = []
+    for grp_name, comp_name in COHORT2_COMPARTMENTS.items():
+        if comp_name not in allowed_set:
+            continue
+        for s_idx, (sample_id, grp) in enumerate(
+            zip(sample_cols, sample_groups, strict=True)
+        ):
+            if grp == grp_name:
+                meta.append((comp_name, "MS", sample_id, 1))
+                rows_out.append(aligned_counts[s_idx])
+            elif grp == "Control":
+                meta.append((comp_name, "Control", sample_id, 1))
+                rows_out.append(aligned_counts[s_idx])
+
+    if not meta:
+        raise ValueError("No matching GSE179427 samples found for requested compartments")
+    return meta, np.vstack(rows_out).astype(np.float64)
+
+
+def run_stratified_donor_bootstrap(
+    meta: Sequence[tuple[str, str, str, int]],
+    group_sums: npt.NDArray[np.float64],
     lfc_npz: Path,
     summary_csv: Path,
     output_json: Path,
     n_boot: int = 1000,
     seed: int = 0,
+    cohort_label: str | None = None,
 ) -> dict[str, Any]:
-    """Run stratified MS vs IIH donor bootstrap over GSE163005 compartments."""
+    """Run stratified Disease/MS vs Control donor bootstrap from pre-grouped counts."""
     if n_boot <= 0:
         raise ValueError(f"n_boot must be positive, got {n_boot}")
+    if group_sums.ndim != 2 or len(meta) != group_sums.shape[0]:
+        raise ValueError(
+            f"meta length ({len(meta)}) must match group_sums rows ({group_sums.shape})"
+        )
 
     summary_df = pd.read_csv(
         summary_csv,
@@ -195,11 +324,10 @@ def run_patient_bootstrap(
             for comp in compartments
         }
 
-    meta, group_sums = _load_patient_group_counts(
-        gse_dir=gse_dir,
-        genes=genes,
-        allowed_compartments=compartments,
-    )
+    if group_sums.shape[1] != len(genes):
+        raise ValueError(
+            f"group_sums gene width ({group_sums.shape[1]}) != lfc_npz genes ({len(genes)})"
+        )
 
     neg_idx = [i for i, d in enumerate(drugs) if cat_by_drug[d] == "negative_control"]
     act_idx = [i for i, d in enumerate(drugs) if cat_by_drug[d] != "negative_control"]
@@ -212,6 +340,8 @@ def run_patient_bootstrap(
         "seed": seed,
         "compartments": {},
     }
+    if cohort_label is not None:
+        report["cohort"] = cohort_label
 
     for comp in compartments:
         lfc_mat = lfc_by_comp[comp]
@@ -371,9 +501,44 @@ def run_patient_bootstrap(
     return report
 
 
+def run_patient_bootstrap(
+    gse_dir: Path,
+    lfc_npz: Path,
+    summary_csv: Path,
+    output_json: Path,
+    n_boot: int = 1000,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Run stratified MS vs IIH donor bootstrap over GSE163005 compartments."""
+    with np.load(lfc_npz, allow_pickle=False) as archive:
+        genes = [str(g) for g in archive["genes"].tolist()]
+        compartments = [str(c) for c in archive["compartments"].tolist()]
+    meta, group_sums = _load_patient_group_counts(
+        gse_dir=gse_dir,
+        genes=genes,
+        allowed_compartments=compartments,
+    )
+    return run_stratified_donor_bootstrap(
+        meta=meta,
+        group_sums=group_sums,
+        lfc_npz=lfc_npz,
+        summary_csv=summary_csv,
+        output_json=output_json,
+        n_boot=n_boot,
+        seed=seed,
+        cohort_label="gse163005",
+    )
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Patient-level bootstrap on GSE163005.")
-    parser.add_argument("--gse163005-dir", type=Path, required=True)
+    parser = argparse.ArgumentParser(
+        description="Donor/sample-level stratified bootstrap across MS and SLE cohorts."
+    )
+    parser.add_argument("--gse163005-dir", type=Path, default=None)
+    parser.add_argument("--donor-counts-npz", type=Path, default=None)
+    parser.add_argument("--gse179427-counts", type=Path, default=None)
+    parser.add_argument("--gse179427-matrix", type=Path, default=None)
+    parser.add_argument("--hgnc-tsv", type=Path, default=None)
     parser.add_argument("--lfc-npz", type=Path, required=True)
     parser.add_argument("--summary-csv", type=Path, required=True)
     parser.add_argument("--output-json", type=Path, required=True)
@@ -395,18 +560,71 @@ def _format_ci(ci: Mapping[str, float | None]) -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
-    report = run_patient_bootstrap(
-        gse_dir=args.gse163005_dir,
-        lfc_npz=args.lfc_npz,
-        summary_csv=args.summary_csv,
-        output_json=args.output_json,
-        n_boot=args.n_boot,
-        seed=args.seed,
+    gse179_args = (args.gse179427_counts, args.gse179427_matrix, args.hgnc_tsv)
+    has_any_179 = any(p is not None for p in gse179_args)
+    has_all_179 = all(p is not None for p in gse179_args)
+    if has_any_179 and not has_all_179:
+        raise ValueError(
+            "--gse179427-counts, --gse179427-matrix, and --hgnc-tsv must be provided together"
+        )
+    n_sources = (
+        int(args.gse163005_dir is not None)
+        + int(args.donor_counts_npz is not None)
+        + int(has_any_179)
     )
+    if n_sources != 1:
+        raise ValueError(
+            "Specify exactly one input source among --gse163005-dir, "
+            "--donor-counts-npz, or --gse179427-* flags"
+        )
+
+    if args.gse163005_dir is not None:
+        report = run_patient_bootstrap(
+            gse_dir=args.gse163005_dir,
+            lfc_npz=args.lfc_npz,
+            summary_csv=args.summary_csv,
+            output_json=args.output_json,
+            n_boot=args.n_boot,
+            seed=args.seed,
+        )
+    else:
+        with np.load(args.lfc_npz, allow_pickle=False) as archive:
+            genes = [str(g) for g in archive["genes"].tolist()]
+            compartments = [str(c) for c in archive["compartments"].tolist()]
+        if args.donor_counts_npz is not None:
+            meta, group_sums = _load_donor_counts_npz(
+                npz_path=args.donor_counts_npz,
+                genes=genes,
+                allowed_compartments=compartments,
+            )
+            label = args.donor_counts_npz.stem
+        else:
+            assert args.gse179427_counts is not None
+            assert args.gse179427_matrix is not None
+            assert args.hgnc_tsv is not None
+            meta, group_sums = _load_gse179427_sample_counts(
+                counts_csv_gz=args.gse179427_counts,
+                series_matrix_gz=args.gse179427_matrix,
+                hgnc_tsv=args.hgnc_tsv,
+                genes=genes,
+                allowed_compartments=compartments,
+            )
+            label = "gse179427"
+        report = run_stratified_donor_bootstrap(
+            meta=meta,
+            group_sums=group_sums,
+            lfc_npz=args.lfc_npz,
+            summary_csv=args.summary_csv,
+            output_json=args.output_json,
+            n_boot=args.n_boot,
+            seed=args.seed,
+            cohort_label=label,
+        )
+
     for comp, info in report["compartments"].items():
         print(
-            f"[{comp}] MS patients={info['n_ms_patients']} (cells={info['ms_cells_total']}), "
-            f"IIH patients={info['n_control_patients']} (cells={info['control_cells_total']}), "
+            f"[{comp}] Case={info['n_ms_patients']} (cells={info['ms_cells_total']}), "
+            f"Control={info['n_control_patients']} (cells={info['control_cells_total']}), "
             f"raw AUC={_format_ci(info['raw_auc_boot'])}, "
             f"contrastive AUC={_format_ci(info['contrastive_auc_boot'])}"
         )
